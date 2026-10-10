@@ -5233,3 +5233,168 @@ def agent_command(i_have_authorization: bool, provider: Optional[str], model: Op
     except (ImportError, ConfigError) as exc:
         console.print(f"[red]{rich_escape(str(exc))}[/red]")
         sys.exit(1)
+
+
+# ============================================================================
+# pentest — autonomous agentic pentest engagement orchestrator (SPEC-001)
+# ============================================================================
+
+@main.command("pentest")
+@click.option("--goal", default="", help="Natural-language engagement goal. Required unless --resume is used.")
+@click.option("--target", "targets", multiple=True, metavar="TARGET",
+              help="Target in scope. Repeatable. Required unless --resume is used.")
+@click.option(
+    "--i-have-authorization", "i_have_authorization", is_flag=True, default=False,
+    help="Confirm explicit authorization to enable attack tools (each call still asks for confirmation).",
+)
+@click.option("--max-steps", default=40, show_default=True, type=int, help="Maximum tool calls for this engagement.")
+@click.option("--max-duration-seconds", default=1800.0, show_default=True, type=float,
+              help="Wall-clock budget for this engagement.")
+@click.option("--max-attack-calls", default=10, show_default=True, type=int,
+              help="Maximum authorized attack tool calls for this engagement.")
+@click.option("--resume", "resume_id", default=None, metavar="ENGAGEMENT_ID",
+              help="Resume an existing engagement by ID instead of planning a new one.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Write the JSON report to this path.")
+@click.option("--provider", help="Override LLM provider auto-detection (openai, anthropic, gemini).")
+@click.option("--model", help="Override the default model for the selected provider.")
+@click.option(
+    "--non-interactive", is_flag=True, default=False,
+    help="Auto-decline every attack-tool confirmation instead of prompting (scan-only verification runs).",
+)
+@click.option("--llm-judge", "use_judge", is_flag=True, default=False,
+              help="Use LLM judge (auto-detected provider) to enrich exploit-chain narratives.")
+def pentest_command(
+    goal: str,
+    targets: tuple[str, ...],
+    i_have_authorization: bool,
+    max_steps: int,
+    max_duration_seconds: float,
+    max_attack_calls: int,
+    resume_id: Optional[str],
+    output: Optional[str],
+    provider: Optional[str],
+    model: Optional[str],
+    non_interactive: bool,
+    use_judge: bool,
+) -> None:
+    """Autonomous pentest engagement: recon -> scan -> (authorized) attack -> correlate -> report.
+
+    Unlike the interactive `agent` REPL's turn-by-turn style, this command plans and
+    executes an entire engagement toward the stated goal/scope without further operator
+    instructions. The existing dual authorization gate is unchanged: attack tools only
+    run with --i-have-authorization AND a per-call y/N confirmation (auto-declined with
+    --non-interactive).
+
+    \b
+    Examples:
+        offensive-ai pentest --goal "assess exposure" --target mcp.example.com
+        offensive-ai pentest --goal "full assessment" --target 10.0.0.5 --i-have-authorization
+        offensive-ai pentest --resume 3f9c2b1a...  # continue a paused engagement
+    """
+    from .core.engagement_models import EngagementBudget
+    from .core.engagement_orchestrator import EngagementOrchestrator
+
+    if not resume_id and (not goal or not targets):
+        console.print("[red]Error:[/red] --goal and at least one --target are required unless --resume is used.")
+        sys.exit(1)
+
+    llm = AgentLLMClient(provider=provider, model=model)
+    if not llm.is_available():
+        console.print(
+            "[red]No LLM provider configured.[/red] Set GEMINI_API_KEY, ANTHROPIC_API_KEY, or "
+            "OPENAI_API_KEY, and install the matching extra: "
+            + rich_escape("pip install offensive-ai[ai] or pip install offensive-ai[gemini].")
+        )
+        sys.exit(1)
+
+    judge = None
+    if use_judge:
+        _j = LLMJudge.from_env()
+        if _j.is_available():
+            judge = _j
+            console.print("[bold cyan]LLM judge enabled for exploit-chain narratives.[/bold cyan]")
+        else:
+            console.print("[yellow]Warning: --llm-judge set but no provider API key found.[/yellow]")
+
+    async def _confirm(name: str, arguments: Dict[str, Any]) -> bool:
+        if non_interactive:
+            return False
+        from rich.prompt import Confirm as _Confirm
+        console.print(
+            f"[yellow]Pentest agent wants to run attack tool[/yellow] "
+            f"[bold]{rich_escape(name)}[/bold]({rich_escape(str(arguments))})"
+        )
+        return _Confirm.ask("Proceed?", default=False)
+
+    orchestrator = EngagementOrchestrator(
+        llm=llm, authorized=i_have_authorization, confirm_callback=_confirm, judge=judge,
+    )
+    budget = EngagementBudget(
+        max_steps=max_steps, max_duration_seconds=max_duration_seconds, max_attack_calls=max_attack_calls
+    )
+
+    try:
+        state = asyncio.run(
+            orchestrator.run(goal=goal, targets=list(targets), budget=budget, resume_id=resume_id)
+        )
+    except ConfigError as exc:
+        console.print(f"[red]{rich_escape(str(exc))}[/red]")
+        sys.exit(1)
+
+    report = orchestrator.build_report(state)
+    _display_pentest_report(report, engagement_id=state.engagement_id)
+
+    if output:
+        Path(output).write_text(json.dumps(report.to_dict(), indent=2, default=str))
+        console.print(f"[green]Report saved to {output}[/green]")
+
+    console.print(f"[dim]Engagement ID (for --resume): {state.engagement_id}[/dim]")
+
+    if state.status == "budget_exhausted":
+        sys.exit(2)
+    if state.status == "aborted":
+        sys.exit(1)
+
+
+def _display_pentest_report(report: Any, engagement_id: str) -> None:
+    """Render an ``EngagementReport`` to the console."""
+    status_color = {"completed": "green", "budget_exhausted": "yellow", "aborted": "red"}.get(report.status, "white")
+
+    severity_line = "  ".join(
+        f"[bold]{sev}:[/bold] {report.findings_by_severity.get(sev, 0)}"
+        for sev in ("critical", "high", "medium", "low", "info")
+    )
+
+    console.print(Panel(
+        f"[bold]Goal:[/bold] {report.goal}\n"
+        f"[bold]Targets:[/bold] {', '.join(report.targets)}\n"
+        f"[bold]Status:[/bold] [{status_color}]{report.status}[/{status_color}]\n"
+        f"[bold]Steps:[/bold] {report.steps_executed}/{report.steps_total}\n"
+        f"[bold]Findings:[/bold] {severity_line}\n"
+        f"[bold]Exploit chains:[/bold] {len(report.chains)}",
+        title="[bold cyan]Pentest Engagement Report[/bold cyan]",
+        border_style=status_color,
+    ))
+
+    if report.chains:
+        chain_table = Table(title="Exploit Chains", show_header=True, header_style="bold magenta")
+        chain_table.add_column("Severity", justify="center", width=10)
+        chain_table.add_column("Chain")
+        chain_table.add_column("Narrative")
+        for chain in report.chains:
+            chain_table.add_row(
+                chain.combined_severity.upper(), chain.chain_id, chain.narrative[:150]
+            )
+        console.print(chain_table)
+
+    if report.findings:
+        finding_table = Table(title="Findings", show_header=True, header_style="bold blue")
+        finding_table.add_column("Severity", justify="center", width=10)
+        finding_table.add_column("Source tool")
+        finding_table.add_column("Title")
+        for finding in sorted(report.findings, key=lambda f: f.severity):
+            finding_table.add_row(finding.severity.upper(), finding.source_tool, finding.title[:80])
+        console.print(finding_table)
+    else:
+        console.print("\n[green]No findings recorded for this engagement.[/green]")
+

@@ -88,6 +88,15 @@ class AgentSession:
 
         return "Stopped after too many chained tool calls — please refine your request."
 
+    async def execute_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Public wrapper around ``_execute_tool`` for callers outside the chat loop.
+
+        Used by ``EngagementOrchestrator`` to dispatch planner-selected tool calls
+        through the exact same authorization gate and audit logging as ``step()``,
+        without going through an LLM chat turn for every planned step.
+        """
+        return await self._execute_tool(name, arguments)
+
     async def _execute_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         tool = self._tools_by_name.get(name)
         if tool is None:

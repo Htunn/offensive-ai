@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 from typing import Any
+from urllib.parse import urlparse
 
 from .a2a_attacker import A2AAttacker
 from .a2a_scanner import A2AScanner
@@ -164,6 +165,37 @@ async def _scan_ports(host: str, timeout: float = 3.0) -> dict[str, Any]:
         return _dump(await PortChecker().scan_host(host, timeout=timeout))
     except Exception as exc:
         return {"error": str(exc)}
+
+
+async def _recon_target(target: str, timeout: float = 5.0) -> dict[str, Any]:
+    """Open-port recon used by the pentest orchestrator planner to pick a scan tool.
+
+    Combines ``PortChecker`` with a conservative port->protocol hint table (see
+    ``engagement_planner.protocol_hints_from_recon``); does not itself fingerprint
+    L7 protocols like MCP/A2A/Auth, which cannot be reliably inferred from an open
+    port alone.
+    """
+    try:
+        parsed = urlparse(target if "://" in target else f"//{target}")
+        host = parsed.hostname or target
+        scan_result = await PortChecker().scan_host(host, timeout=timeout)
+        return {
+            "target": target,
+            "host": host,
+            "open_ports": [p.port for p in scan_result.open_ports],
+            "error": scan_result.error,
+        }
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+async def _propose_stop(reason: str) -> dict[str, Any]:
+    """Lets the model/planner explicitly signal engagement scope is covered.
+
+    Pure signal, no side effects on any target — the caller (``AgentSession`` or
+    ``EngagementOrchestrator``) decides what to do with the stop request.
+    """
+    return {"stop": True, "reason": reason}
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +396,18 @@ SCANNER_TOOLS: list[ToolSpec] = [
         "Scan a host's common TCP ports to discover open services.",
         _schema({"host": {"type": "string"}, "timeout": {"type": "number"}}, ["host"]),
         _scan_ports,
+    ),
+    ToolSpec(
+        "recon_target",
+        "Open-port recon for a target, returning protocol hints the planner uses to pick the next scan tool.",
+        _schema({"target": {"type": "string"}, "timeout": {"type": "number"}}, ["target"]),
+        _recon_target,
+    ),
+    ToolSpec(
+        "propose_stop",
+        "Signal that engagement scope appears covered and the agent should stop planning further steps.",
+        _schema({"reason": {"type": "string"}}, ["reason"]),
+        _propose_stop,
     ),
 ]
 

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-10-10
+
+### Added
+
+- **Autonomous Pentest Orchestrator (`offensive-ai pentest`)** — a new, purely additive CLI command that plans and runs an entire multi-phase engagement (recon -> protocol-matched scan -> optional authorized attack -> cross-tool correlation -> report) from a single invocation, instead of the turn-by-turn `agent` REPL. Zero changes to the existing `agent` command, `AgentSession`/`AgentLLMClient`/`ToolSpec` signatures, or REPL UX — see `specs/SPEC-001-agentic-pentest-orchestrator.md`.
+  - `src/offensive_ai/core/engagement_models.py` — versioned `EngagementState`/`PlanStep`/`Finding`/`ExploitChain`/`EngagementBudget` dataclasses.
+  - `src/offensive_ai/core/engagement_store.py` — local JSON persistence at `~/.offensive_ai/engagements/<id>.json` (owner-only file permissions, path-traversal-safe engagement IDs, size-capped loads); engagements are retained indefinitely as an audit trail (no automatic TTL/deletion).
+  - `src/offensive_ai/core/engagement_planner.py` — deterministic, rule-based planner: conservative port -> protocol hints drive `scan_k8s`/`scan_blockchain`/`scan_openclaw`/`scan_owasp` selection, with authorized, budget-aware escalation to the matching `attack_*` tool only when a critical/high finding is present.
+  - `src/offensive_ai/core/findings_correlator.py` — rule-based exploit-chain correlation (e.g. missing-auth + secret-disclosure on the same target), with an optional `--llm-judge`-style narrative enrichment pass.
+  - `src/offensive_ai/core/engagement_orchestrator.py` — drives the loop with step/duration/attack-call budgets and resumability; reuses `AgentSession`'s existing dual authorization gate (session flag + per-call confirmation) and audit logging via one new additive `AgentSession.execute_tool()` method.
+  - `src/offensive_ai/core/engagement_reporter.py` — builds a schema-stable JSON + console engagement report.
+  - Two new additive tools registered in `core/agent_tools.py::SCANNER_TOOLS` (also usable from the interactive `agent` REPL): `recon_target` (open-port protocol hints) and `propose_stop` (explicit scope-covered signal).
+  - New CLI command `offensive-ai pentest` (`--goal`, `--target` (repeatable), `--i-have-authorization`, `--max-steps`, `--max-duration-seconds`, `--max-attack-calls`, `--resume`, `--output`/`-o`, `--provider`, `--model`, `--non-interactive`, `--llm-judge`). Exit codes: `0` completed, `2` budget exhausted, `1` aborted/error.
+  - New doc page [`offensive-ai-docs/pentest.md`](offensive-ai-docs/pentest.md).
+  - 37 new tests across `tests/test_engagement_models.py`, `tests/test_engagement_store.py`, `tests/test_engagement_planner.py`, `tests/test_findings_correlator.py`, `tests/test_engagement_orchestrator.py`.
+
 ## [3.1.0] - 2026-09-07
 
 ### Added

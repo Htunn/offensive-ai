@@ -19,6 +19,7 @@ lib64/
 parts/
 sdist/
 var/
+specs/*
 wheels/
 share/python-wheels/
 *.egg-info/

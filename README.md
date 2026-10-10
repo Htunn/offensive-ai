@@ -33,12 +33,25 @@
 
 ## Features
 
+### New in v3.2.0 — Autonomous Pentest Orchestrator
+
+| Feature | Description |
+|---------|-------------|
+| 🧭 **`offensive-ai pentest`** | Plans and runs an entire multi-phase engagement — recon -> protocol-matched scan -> optional authorized attack -> cross-tool correlation -> report — from a single command, instead of driving the `agent` REPL turn by turn |
+| 🤖 **Deterministic rule-based planner** | Conservative open-port -> protocol hints automatically pick the right scanner (`scan_k8s`, `scan_blockchain`, `scan_openclaw`, `scan_owasp`); no extra LLM round-trip needed just to decide the next step |
+| 🔗 **Exploit-chain correlation** | Links findings from different tools on the same target (e.g. missing-auth + leaked secret) into a single higher-risk chain, with an optional LLM-judge narrative |
+| 💾 **Resumable engagements** | Full plan/findings/chain state persisted to `~/.offensive_ai/engagements/<id>.json`; pause with budget limits and continue later with `--resume` |
+| 🔐 **Same dual authorization gate** | Reuses `AgentSession`'s existing `--i-have-authorization` + per-call y/N confirmation unchanged — autonomy never bypasses consent |
+| 📦 **Purely additive** | Zero changes to the existing `agent` command, `AgentSession`/`AgentLLMClient` APIs, or REPL UX; two new optional tools (`recon_target`, `propose_stop`) are also available inside `agent` |
+
+See the [Pentest Orchestrator docs](https://docs.offensive-ai.org/pentest) for the full planner/budget model, report schema, and Python API.
+
 ### New in v3.1.0 — Agentic REPL & Hardening
 
 | Feature | Description |
 |---------|-------------|
 | 🤖 **`offensive-ai agent`** | Interactive, natural-language REPL — an LLM picks and calls the right scanner/attacker tool via native provider tool-calling (OpenAI / Anthropic / Gemini), no LangChain or agent framework involved |
-| 🛠️ **22 built-in tools** | Every scanner (`scan_mcp`, `scan_a2a`, `scan_auth`, `scan_blockchain`, `scan_k8s`, `scan_openclaw`, `scan_postman`, `scan_ai_owasp`, `scan_owasp`, `check_hybrid_identity`, `check_mtls`, `detect_l7`, `scan_ports`) and attacker (`attack_*`, `guardrail_bench`, `llm_conversation_attack`) is exposed as a callable tool |
+| 🛠️ **24 built-in tools** | Every scanner (`scan_mcp`, `scan_a2a`, `scan_auth`, `scan_blockchain`, `scan_k8s`, `scan_openclaw`, `scan_postman`, `scan_ai_owasp`, `scan_owasp`, `check_hybrid_identity`, `check_mtls`, `detect_l7`, `scan_ports`, `recon_target`), the scope-covered signal `propose_stop`, and every attacker (`attack_*`, `guardrail_bench`, `llm_conversation_attack`) is exposed as a callable tool |
 | 🔐 **Dual authorization gate** | Attack tools require both the session-level `--i-have-authorization` flag **and** an interactive y/N confirmation before every individual attack tool call — scan tools never need either |
 | 💬 **Slash commands** | `/help`, `/tools`, `/history`, `/clear`, `/exit` inside the REPL |
 | 📦 **Purely additive** | New optional `agent` extra (`prompt_toolkit`); zero changes to any existing CLI command or base package dependency |
@@ -370,6 +383,27 @@ High:
 Attack tools (`attack_mcp`, `attack_a2a`, `guardrail_bench`, etc.) require **both** `--i-have-authorization` at launch **and** an interactive y/N confirmation before each individual attack call. Scan tools are always available and never need confirmation.
 
 See the full [Agentic REPL documentation](offensive-ai-docs/agent.md) for the tool list, slash commands, and Python API.
+
+---
+
+## Autonomous Pentest Orchestrator
+
+`offensive-ai pentest` plans and executes an entire engagement toward a stated goal and scope, instead of answering one natural-language instruction at a time. It reuses the same tool registry and authorization gate as `agent` — recon and scan tools run freely, attack tools still require `--i-have-authorization` plus a per-call y/N confirmation.
+
+```bash
+# Scan-only engagement
+offensive-ai pentest --goal "assess exposure" --target mcp.example.com
+
+# Unlock attack tools for this engagement (still asks y/N before each one)
+offensive-ai pentest --goal "full assessment" --target 10.0.0.5 --i-have-authorization
+
+# Continue a paused or budget-exhausted engagement
+offensive-ai pentest --resume 3f9c2b1a... --max-steps 80
+```
+
+Each run plans recon (open-port protocol hints) -> a matched scan tool (`scan_k8s`, `scan_blockchain`, `scan_openclaw`, `scan_owasp`) -> an optional authorized attack on critical/high findings -> cross-tool exploit-chain correlation -> a consolidated JSON/console report, all bounded by `--max-steps`/`--max-duration-seconds`/`--max-attack-calls` so a run can never loop indefinitely against a target.
+
+See the full [Pentest Orchestrator documentation](offensive-ai-docs/pentest.md) for the budget/termination model, report schema, and Python API.
 
 ---
 
