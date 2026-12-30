@@ -5263,6 +5263,39 @@ def agent_command(i_have_authorization: bool, provider: Optional[str], model: Op
 )
 @click.option("--llm-judge", "use_judge", is_flag=True, default=False,
               help="Use LLM judge (auto-detected provider) to enrich exploit-chain narratives.")
+@click.option(
+    "--lateral-movement", "lateral_movement", is_flag=True, default=False,
+    help="Enable bounded pivot phase reusing discovered credential findings across declared targets (requires --i-have-authorization).",
+)
+@click.option("--max-pivot-hops", "max_pivot_hops", default=3, show_default=True, type=int,
+              help="Maximum pivot hop depth (hard ceiling 10).")
+@click.option(
+    "--egress-validation", "egress_validation", is_flag=True, default=False,
+    help="Run bounded operator-host egress reachability probe after a successful pivot (requires --lateral-movement and --egress-validation-endpoint).",
+)
+@click.option(
+    "--egress-validation-endpoint", "egress_validation_endpoint", default=None, metavar="HOST:PORT",
+    help="Single operator-declared validation listener (strict host:port literal).",
+)
+@click.option(
+    "--egress-ports", "egress_ports_csv", default="80,443,53,22", show_default=True,
+    help="Comma-separated egress port list to probe (hard ceiling 25 entries).",
+)
+@click.option(
+    "--planner", "planner_mode",
+    type=click.Choice(["deterministic", "adaptive"], case_sensitive=False),
+    default="deterministic",
+    show_default=True,
+    help="Planning strategy: deterministic rule table (default) or hybrid LLM adaptive planner (SPEC-003/004).",
+)
+@click.option(
+    "--target-auth-env", "target_auth_env", default=None, metavar="ENV_VAR",
+    help="Environment variable NAME holding a target API bearer token (resolved at request time only; never persisted).",
+)
+@click.option(
+    "--openapi", "openapi_source", default=None, metavar="PATH_OR_URL",
+    help="Optional OpenAPI v3 JSON file path or in-scope URL to ingest alongside engagement targets.",
+)
 def pentest_command(
     goal: str,
     targets: tuple[str, ...],
@@ -5276,6 +5309,14 @@ def pentest_command(
     model: Optional[str],
     non_interactive: bool,
     use_judge: bool,
+    lateral_movement: bool,
+    max_pivot_hops: int,
+    egress_validation: bool,
+    egress_validation_endpoint: Optional[str],
+    egress_ports_csv: str,
+    planner_mode: str,
+    target_auth_env: Optional[str],
+    openapi_source: Optional[str],
 ) -> None:
     """Autonomous pentest engagement: recon -> scan -> (authorized) attack -> correlate -> report.
 
@@ -5293,9 +5334,35 @@ def pentest_command(
     """
     from .core.engagement_models import EngagementBudget
     from .core.engagement_orchestrator import EngagementOrchestrator
+    from .core.lateral_movement_planner import parse_egress_ports, validate_egress_endpoint
 
     if not resume_id and (not goal or not targets):
         console.print("[red]Error:[/red] --goal and at least one --target are required unless --resume is used.")
+        sys.exit(1)
+
+    # Fail-closed SPEC-002 flag validation before starting any engagement.
+    if lateral_movement and not i_have_authorization:
+        console.print("[red]Error:[/red] --lateral-movement requires --i-have-authorization.")
+        sys.exit(1)
+    if egress_validation and not lateral_movement:
+        console.print("[red]Error:[/red] --egress-validation requires --lateral-movement.")
+        sys.exit(1)
+    if egress_validation and not egress_validation_endpoint:
+        console.print("[red]Error:[/red] --egress-validation requires --egress-validation-endpoint HOST:PORT.")
+        sys.exit(1)
+
+    parsed_egress_ports: Optional[list[int]] = None
+    try:
+        if egress_validation_endpoint:
+            validate_egress_endpoint(egress_validation_endpoint)
+        if egress_validation:
+            parsed_egress_ports = parse_egress_ports(egress_ports_csv)
+        if target_auth_env:
+            from .utils.secret_redaction import resolve_target_auth_token, validate_env_var_name
+            validate_env_var_name(target_auth_env)
+            resolve_target_auth_token(target_auth_env)
+    except ConfigError as exc:
+        console.print(f"[red]Error:[/red] {rich_escape(str(exc))}")
         sys.exit(1)
 
     llm = AgentLLMClient(provider=provider, model=model)
@@ -5327,7 +5394,11 @@ def pentest_command(
         return _Confirm.ask("Proceed?", default=False)
 
     orchestrator = EngagementOrchestrator(
-        llm=llm, authorized=i_have_authorization, confirm_callback=_confirm, judge=judge,
+        llm=llm,
+        authorized=i_have_authorization,
+        confirm_callback=_confirm,
+        planner_mode=planner_mode.lower(),
+        judge=judge,
     )
     budget = EngagementBudget(
         max_steps=max_steps, max_duration_seconds=max_duration_seconds, max_attack_calls=max_attack_calls
@@ -5335,7 +5406,19 @@ def pentest_command(
 
     try:
         state = asyncio.run(
-            orchestrator.run(goal=goal, targets=list(targets), budget=budget, resume_id=resume_id)
+            orchestrator.run(
+                goal=goal,
+                targets=list(targets),
+                budget=budget,
+                resume_id=resume_id,
+                lateral_movement=lateral_movement,
+                max_pivot_hops=max_pivot_hops,
+                egress_validation=egress_validation,
+                egress_validation_endpoint=egress_validation_endpoint,
+                egress_ports=parsed_egress_ports,
+                target_auth_env=target_auth_env,
+                openapi_source=openapi_source,
+            )
         )
     except ConfigError as exc:
         console.print(f"[red]{rich_escape(str(exc))}[/red]")
@@ -5397,4 +5480,53 @@ def _display_pentest_report(report: Any, engagement_id: str) -> None:
         console.print(finding_table)
     else:
         console.print("\n[green]No findings recorded for this engagement.[/green]")
+
+    if getattr(report, "pivot_graph", None):
+        console.print(
+            "\n[bold red]Warning:[/bold red] Pivot graph is non-empty — handle this report as "
+            "elevated Confidential evidence (raw credential values are never printed)."
+        )
+        pivot_table = Table(title="Pivot Graph", show_header=True, header_style="bold yellow")
+        pivot_table.add_column("Hop", justify="center", width=5)
+        pivot_table.add_column("Source")
+        pivot_table.add_column("Destination")
+        pivot_table.add_column("Via Finding")
+        pivot_table.add_column("Credential Kind")
+        pivot_table.add_column("Tool")
+        pivot_table.add_column("Status")
+        for edge in report.pivot_graph:
+            pivot_table.add_row(
+                str(edge.hop_index),
+                rich_escape(str(edge.source_target)),
+                rich_escape(str(edge.dest_target)),
+                rich_escape(str(edge.via_finding_id)),
+                rich_escape(str(edge.credential_kind or "-")),
+                rich_escape(str(edge.tool_name)),
+                rich_escape(str(edge.status)),
+            )
+        console.print(pivot_table)
+        if getattr(report, "hop_budget_exhausted", False):
+            console.print("[yellow]Note: Pivot hop budget was exhausted for one or more chains.[/yellow]")
+
+    if getattr(report, "egress_probe_results", None):
+        endpoint_label = rich_escape(str(getattr(report, "egress_validation_endpoint", None) or "-"))
+        egress_table = Table(
+            title=f"Outbound Reachability Evidence (operator host → {endpoint_label})",
+            show_header=True,
+            header_style="bold cyan",
+        )
+        egress_table.add_column("Pivot Target")
+        egress_table.add_column("Port", justify="right")
+        egress_table.add_column("Protocol")
+        egress_table.add_column("Reachable")
+        egress_table.add_column("RTT (ms)", justify="right")
+        for probe in report.egress_probe_results:
+            egress_table.add_row(
+                rich_escape(str(probe.pivot_target)),
+                str(probe.port),
+                rich_escape(str(probe.protocol)),
+                "yes" if probe.reachable else "no",
+                f"{probe.rtt_ms:.2f}" if probe.rtt_ms is not None else "-",
+            )
+        console.print(egress_table)
 

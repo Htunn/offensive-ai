@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ..log_config import audit_log, new_correlation_id
+from ..utils.secret_redaction import redact_sensitive_args
 from .agent_llm import AgentLLMClient, ToolSpec
 
 #: Called before executing an attack tool: (tool_name, arguments) -> approved?
@@ -110,7 +111,9 @@ class AgentSession:
                         "with --i-have-authorization to enable attack tools."
                     )
                 }
-            if self.confirm_callback is not None and not await self.confirm_callback(name, arguments):
+            if self.confirm_callback is not None and not await self.confirm_callback(
+                name, redact_sensitive_args(arguments)
+            ):
                 return {"error": f"User declined to run tool '{name}'."}
 
         new_correlation_id()

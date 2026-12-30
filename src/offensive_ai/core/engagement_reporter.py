@@ -25,4 +25,8 @@ def build_report(state: EngagementState) -> EngagementReport:
         findings_by_severity=counts,
         findings=list(state.findings),
         chains=list(state.chains),
+        pivot_graph=list(state.pivot_graph),
+        hop_budget_exhausted=state.hop_budget_exhausted,
+        egress_probe_results=list(state.egress_probe_results),
+        egress_validation_endpoint=state.egress_validation_endpoint,
     )

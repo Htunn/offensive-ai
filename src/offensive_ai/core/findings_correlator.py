@@ -32,6 +32,26 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "admin", "debug", "exec", "shell", "dashboard", "kubelet",
         "command injection", "tool-poisoning", "tool poisoning",
     ),
+    "prompt_injection": (
+        "prompt injection", "indirect injection", "jailbreak",
+        "goal hijack", "system prompt",
+    ),
+    "guardrail_bypass": (
+        "guardrail", "content filter", "refusal rate", "safety filter",
+    ),
+    "tool_abuse": (
+        "tool injection", "tool poisoning", "tool-poisoning",
+        "excessive agency", "mcp tool",
+    ),
+    "bola_idor": (
+        "bola", "idor", "broken object", "object level authorization",
+    ),
+    "mass_assignment": (
+        "mass assignment", "excessive data", "privileged field",
+    ),
+    "ssrf": (
+        "ssrf", "server-side request forgery", "webhook",
+    ),
 }
 
 _SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"]
@@ -73,7 +93,11 @@ class FindingsCorrelator:
             contributing = [f for flist in categories_present.values() for f in flist]
             # de-dupe while preserving order (a finding can match more than one category)
             seen: set[str] = set()
-            unique_contributing = [f for f in contributing if not (f.finding_id in seen or seen.add(f.finding_id))]
+            unique_contributing: list[Finding] = []
+            for f in contributing:
+                if f.finding_id not in seen:
+                    seen.add(f.finding_id)
+                    unique_contributing.append(f)
 
             combined_severity = max((f.severity for f in unique_contributing), key=_severity_rank)
             categories_str = " + ".join(sorted(categories_present))

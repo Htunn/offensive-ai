@@ -5,11 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.0] - 2027-01-01
+
+### Added
+
+- **Internal Network Lateral Movement Engagement Mode** — additive, scope-locked pivot and bounded egress reachability validation extensions for `offensive-ai pentest`. Default deterministic behavior and JSON report schema remain unchanged when disabled.
+  - `src/offensive_ai/core/lateral_movement_planner.py` — immutable exact-match `ScopeGuard`, `validate_egress_endpoint()` (strict `host:port` literal), `parse_egress_ports()` (deduplicated, hard ceiling 25), and `LateralMovementPlanner` reusing existing toolkit tools through `AgentSession.execute_tool()`, enforcing `max_pivot_hops` (default 3, ceiling 10) and scheduling one post-pivot scan pass per completed edge.
+  - `src/offensive_ai/core/egress_validator.py` — bounded operator-host TCP/TLS connect-and-close `EgressValidator` targeting only the single immutable declared endpoint with hardcoded, unconfigurable `PROBE_MARKER` (`offensive-ai-egress-probe/<version>`), metadata-only `EgressProbeResult`, audit logging, and zero shell/subprocess/response-body paths.
+  - `src/offensive_ai/core/engagement_models.py` — additive `CredentialKind` enum literal, `Finding.reusable_credential` / `credential_kind`, `PivotEdge`, `EgressProbeResult`, runtime enum validation on deserialization, shared `normalize_egress_ports()`, and hard-ceiling enforcement (`max_pivot_hops <= 10`, `egress_ports <= 25`).
+  - `src/offensive_ai/core/engagement_orchestrator.py` — fail-closed flag validation, `--resume` endpoint re-validation, conservative metadata-only credential tagging (`_infer_reusable_credential()`), and `egress_probe` dispatch recorded as a `PlanStep` counted against `max_steps` / `max_attack_calls` (failing closed if no confirmation callback is configured).
+  - `src/offensive_ai/cli.py` — additive `--lateral-movement`, `--max-pivot-hops`, `--egress-validation`, `--egress-validation-endpoint`, and `--egress-ports` options with fail-closed validation and Rich-escaped `Pivot Graph` / `Outbound Reachability Evidence` console tables.
+  - Tests: `tests/test_scope_guard.py`, `tests/test_lateral_movement_planner.py`, and `tests/test_egress_validator.py`.
+
+- **Hybrid LLM-Driven Adaptive Planner** — opt-in adaptive planning mode (`--planner adaptive` / `planner_mode="adaptive"`) for `EngagementOrchestrator` that performs deterministic `recon_target` first and then proposes next steps across the full registered tool catalog using a bounded, summarized findings ledger (excludes `Finding.raw`). Default mode remains `deterministic`.
+  - `src/offensive_ai/core/adaptive_planner.py` — `AdaptiveEngagementPlanner`, `PlanProposalValidator`, and `build_summarized_context()` with deterministic catalog, dual authorization, immutable scope, required-arg, and deduplication checks, `30s` timeout, `50`-finding / `8000`-char context caps, and automatic fallback to `EngagementPlanner`.
+  - `src/offensive_ai/core/engagement_models.py` — additive `PlanStep.rationale`, `EngagementState.planner_mode`, `planner_rejections`, and `planner_fallback_count`.
+  - Tests: `tests/test_adaptive_planner.py`.
+
+- **Unified AI, Agent & API Assessment Orchestration** — additive CLI access to adaptive planning, bounded L7 protocol discovery, OpenAPI v3 ingestion, expanded AI/agent/API chain correlation, opt-in response-adaptive multi-turn LLM evaluation, and request-time target credential hygiene.
+  - `src/offensive_ai/core/protocol_fingerprinter.py` — bounded, non-crawling read-only `ProtocolFingerprinter` (`follow_redirects=False`, `5.0s` timeout, max `6` probes per target) detecting `a2a`, `oidc`, `openapi`, `mcp`, `llm_openai`, or `unknown`; explicit `http(s)://` targets skip TCP port scanning inside `recon_target`.
+  - `src/offensive_ai/utils/openapi_parser.py` — OpenAPI v3.0/v3.1 JSON → `PostmanEndpoint` adapter enforcing `2 MB` max size, `50`/`200` operation caps, `follow_redirects=False`, and `ScopeGuard` validation on `servers[]` and remote spec URLs.
+  - `src/offensive_ai/utils/secret_redaction.py` — `validate_env_var_name()`, request-time `resolve_target_auth_token()`, `redact_secrets()`, `redact_sensitive_args()` (used in `AgentSession._execute_tool()` before `confirm_callback`), and `redact_recursive()` (used on tool results before persistence and finding extraction).
+  - `src/offensive_ai/core/findings_correlator.py` — expanded `_CATEGORY_KEYWORDS` with `prompt_injection`, `guardrail_bypass`, `tool_abuse`, `bola_idor`, `mass_assignment`, and `ssrf`.
+  - `src/offensive_ai/core/llm_conversation_attacker.py` — opt-in `adaptive_turns` mode (`default=False`, `max_turns=6`, hard ceiling `10`, secret redaction + `2000`-char reply truncation, clean fallback to pre-scripted patterns).
+  - `src/offensive_ai/core/engagement_orchestrator.py` & `src/offensive_ai/core/agent_tools.py` — normalized `_extract_step_target()` across `target`/`endpoint`/`target_override`/`fqdn`/`host`/`collection_path` (zero silently dropped findings), runtime-only `--target-auth-env` injection for `guardrail_bench`, `llm_conversation_attack`, and `scan_ai_owasp` (optional runtime `headers`), and read-only `scan_openapi` registration.
+  - `src/offensive_ai/cli.py` — additive `--planner [deterministic|adaptive]`, `--target-auth-env ENV_VAR`, and `--openapi PATH_OR_URL` options with fail-closed validation.
+  - Tests: `tests/test_protocol_fingerprinter.py`, `tests/test_openapi_parser.py`, and `tests/test_spec004_integration.py`.
+
+### Fixed
+
+- **`owasp_scanner.py` false-positive & deprecated header noise** — `A06` (`Outdated Component Version Disclosed`) now only triggers when the disclosed header actually contains a version string (fixing false positives on bare names like `Server: cloudflare`), and `A05` skips the deprecated `X-XSS-Protection` header (which previously also fell back to the `missing_csp` remediation key).
+
 ## [3.2.0] - 2026-10-10
 
 ### Added
 
-- **Autonomous Pentest Orchestrator (`offensive-ai pentest`)** — a new, purely additive CLI command that plans and runs an entire multi-phase engagement (recon -> protocol-matched scan -> optional authorized attack -> cross-tool correlation -> report) from a single invocation, instead of the turn-by-turn `agent` REPL. Zero changes to the existing `agent` command, `AgentSession`/`AgentLLMClient`/`ToolSpec` signatures, or REPL UX — see `specs/SPEC-001-agentic-pentest-orchestrator.md`.
+- **Autonomous Pentest Orchestrator (`offensive-ai pentest`)** — a new, purely additive CLI command that plans and runs an entire multi-phase engagement (recon -> protocol-matched scan -> optional authorized attack -> cross-tool correlation -> report) from a single invocation, instead of the turn-by-turn `agent` REPL. Zero changes to the existing `agent` command, `AgentSession`/`AgentLLMClient`/`ToolSpec` signatures, or REPL UX.
   - `src/offensive_ai/core/engagement_models.py` — versioned `EngagementState`/`PlanStep`/`Finding`/`ExploitChain`/`EngagementBudget` dataclasses.
   - `src/offensive_ai/core/engagement_store.py` — local JSON persistence at `~/.offensive_ai/engagements/<id>.json` (owner-only file permissions, path-traversal-safe engagement IDs, size-capped loads); engagements are retained indefinitely as an audit trail (no automatic TTL/deletion).
   - `src/offensive_ai/core/engagement_planner.py` — deterministic, rule-based planner: conservative port -> protocol hints drive `scan_k8s`/`scan_blockchain`/`scan_openclaw`/`scan_owasp` selection, with authorized, budget-aware escalation to the matching `attack_*` tool only when a critical/high finding is present.

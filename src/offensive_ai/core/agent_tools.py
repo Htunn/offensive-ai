@@ -121,9 +121,14 @@ async def _scan_postman(
         return {"error": str(exc)}
 
 
-async def _scan_ai_owasp(endpoint: str, mode: str = "safe", timeout: float = 30.0) -> dict[str, Any]:
+async def _scan_ai_owasp(
+    endpoint: str,
+    mode: str = "safe",
+    timeout: float = 30.0,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     try:
-        scanner = LLMOwaspScanner(endpoint=endpoint, mode=mode, timeout=timeout)
+        scanner = LLMOwaspScanner(endpoint=endpoint, mode=mode, timeout=timeout, headers=headers)
         return _dump(await scanner.scan())
     except Exception as exc:
         return {"error": str(exc)}
@@ -168,22 +173,36 @@ async def _scan_ports(host: str, timeout: float = 3.0) -> dict[str, Any]:
 
 
 async def _recon_target(target: str, timeout: float = 5.0) -> dict[str, Any]:
-    """Open-port recon used by the pentest orchestrator planner to pick a scan tool.
+    """Recon for the pentest orchestrator planner (SPEC-001 + SPEC-004).
 
-    Combines ``PortChecker`` with a conservative port->protocol hint table (see
-    ``engagement_planner.protocol_hints_from_recon``); does not itself fingerprint
-    L7 protocols like MCP/A2A/Auth, which cannot be reliably inferred from an open
-    port alone.
+    For explicit ``http(s)://`` URLs, skips TCP port scanning and runs bounded,
+    non-crawling L7 protocol fingerprinting directly (OQ-1 / ADR-004). For bare
+    hostnames, runs ``PortChecker`` and fingerprints discovered web ports.
     """
+    from .protocol_fingerprinter import ProtocolFingerprinter, is_explicit_url
+
     try:
         parsed = urlparse(target if "://" in target else f"//{target}")
         host = parsed.hostname or target
-        scan_result = await PortChecker().scan_host(host, timeout=timeout)
+        open_ports: list[int] = []
+        error: str | None = None
+
+        if not is_explicit_url(target):
+            scan_result = await PortChecker().scan_host(host, timeout=timeout)
+            open_ports = [p.port for p in scan_result.open_ports]
+            error = scan_result.error
+
+        fp = await ProtocolFingerprinter(timeout_seconds=timeout).fingerprint(
+            target,
+            open_ports=open_ports if open_ports else None,
+        )
         return {
             "target": target,
             "host": host,
-            "open_ports": [p.port for p in scan_result.open_ports],
-            "error": scan_result.error,
+            "open_ports": open_ports,
+            "protocol_hints": fp["protocol_hints"],
+            "detected_endpoints": fp["detected_endpoints"],
+            "error": error,
         }
     except Exception as exc:
         return {"error": str(exc)}

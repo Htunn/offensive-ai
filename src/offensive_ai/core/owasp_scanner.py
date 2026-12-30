@@ -6,6 +6,7 @@ and optional active probing.
 """
 
 import asyncio
+import re
 import time
 from typing import Any, List, Optional, Set
 from urllib.parse import urlparse
@@ -27,6 +28,10 @@ from .cert_analyzer import CertificateAnalyzer
 
 # Default categories for safe mode (passive checks only)
 SAFE_MODE_CATEGORIES = ["A02", "A05", "A06", "A07"]
+
+# Matches disclosed component versions such as "nginx/1.18.0", "PHP 8.2", or "4.0.30319"
+# while avoiding false positives on bare product/edge names like "cloudflare".
+_VERSION_PATTERN = re.compile(r"(?:/|\s|v)\d+(?:\.\d+)*|\b\d+\.\d+(?:\.\d+)*\b", re.IGNORECASE)
 
 # All categories
 ALL_CATEGORIES = ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"]
@@ -406,7 +411,7 @@ class OwaspScanner:
                     
                     remediation_key = remediation_map.get(header_name, "missing_csp")
                     
-                    if header_name != "HSTS":  # HSTS is covered in A02
+                    if header_name not in ("HSTS", "X-XSS-Protection"):  # HSTS is covered in A02; X-XSS-Protection is deprecated
                         findings.append(OwaspFinding(
                             category="A05",
                             severity=severity,
@@ -442,13 +447,14 @@ class OwaspScanner:
         try:
             header_result = await self.header_checker.check_headers(target)
             
-            # Check disclosed versions
+            # Check disclosed versions (only flag when a version number is actually present)
             for header_name, value in header_result.information_disclosure.items():
-                # Parse version information
+                if not _VERSION_PATTERN.search(value):
+                    continue
                 findings.append(OwaspFinding(
                     category="A06",
                     severity=SeverityLevel.MEDIUM,
-                    title=f"Outdated Component Version Disclosed",
+                    title="Outdated Component Version Disclosed",
                     description=f"Server reveals version information that may be outdated: {value}",
                     remediation_key="outdated_server_version",
                     cwe_id=1104,

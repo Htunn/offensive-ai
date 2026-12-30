@@ -23,15 +23,29 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"/></a>
 </p>
 
-**Offensive-security toolkit for authorized red-team engagements.**
+**Bounded, human-gated agentic offensive-security framework for authorized red-team engagements.**
 
-`offensive-ai` is a Python library and CLI that combines classic network reconnaissance with modern AI/LLM security testing. It probes live AI/LLM endpoints for the [OWASP LLM Top 10](https://owasp.org/www-project-top-10-for-large-language-model-applications/), scans and actively attacks [Model Context Protocol (MCP)](https://modelcontextprotocol.io) servers for known CVEs, and performs full-stack infrastructure security assessments.
+`offensive-ai` is a Python library and CLI that combines autonomous multi-phase pentest orchestration (`offensive-ai pentest` with optional lateral movement and bounded egress validation), a hybrid LLM-driven adaptive planner (`AdaptiveEngagementPlanner`), and an interactive native tool-calling REPL (`offensive-ai agent`) with classic network recon, AI/LLM security testing ([OWASP LLM Top 10](https://owasp.org/www-project-top-10-for-large-language-model-applications/), [MCP](https://modelcontextprotocol.io), A2A, OpenClaw), and infrastructure scanners.
 
 > **Legal Notice**: Active attack features (`mcp-attack`, `openclaw-attack`, `k8s-attack`, `auth-attack`, `a2a-attack`, `postman-attack`, `blockchain-attack`, deep mode, and `agent`'s attack tools with `--i-have-authorization`) require explicit confirmation of authorization. Only use against systems you own or have explicit written permission to test.
 
 ---
 
 ## Features
+
+### New in v4.0.0 — Bounded Agentic Offensive Framework
+
+| Feature | Description |
+|---------|-------------|
+| 🔀 **Lateral movement mode (`--lateral-movement`)** | Bounded, scope-locked pivot phase that reuses tagged credential findings across already-declared `--target` hosts via an immutable exact-match `ScopeGuard`, hop-count budget (default `3`, ceiling `10`), post-pivot scan pass, and `pivot_graph` reporting (`SPEC-002`) |
+| 📡 **Bounded egress validation (`--egress-validation`)** | Operator-host TCP/TLS connect-and-close reachability probe targeting one declared `--egress-validation-endpoint` over `--egress-ports` (default `80,443,53,22`, ceiling `25`) with hardcoded `offensive-ai-egress-probe/<version>` marker and metadata-only `egress_probe_results` (`SPEC-002`) |
+| 🧠 **Hybrid adaptive planner (`--planner adaptive`)** | Opt-in CLI flag and Python API mode: deterministic recon + L7 protocol hints followed by LLM-driven next-step proposals over the full registered tool catalog using a bounded, summarized findings ledger (excludes `Finding.raw`) and external deterministic validation (`PlanProposalValidator`) with automatic fallback (`SPEC-003`/`SPEC-004`) |
+| 🔎 **Unified AI/Agent/API discovery (`SPEC-004`)** | Bounded, non-crawling read-only L7 `ProtocolFingerprinter` (`a2a`, `oidc`, `openapi`, `mcp`, `llm_openai`), OpenAPI v3 JSON → `PostmanEndpoint` adapter (`--openapi`), normalized finding extraction for `endpoint`/`host`/`target_override` tools, and expanded AI/agent/API chain correlation |
+| 🔑 **Request-time target auth & redaction (`SPEC-004`)** | `--target-auth-env ENV_VAR` resolves bearer tokens only at request time (never persisted in state, prompts, logs, or reports) with recursive result redaction and masked confirmation callbacks; opt-in bounded `adaptive_turns` mode in `LLMConversationAttacker` |
+| 🛡️ **Fail-closed safety boundaries** | Budgeted `egress_probe` steps counted against `max_steps` / `max_attack_calls`, `--resume` endpoint re-validation, fail-closed missing-callback handling, dual authorization gate (`--i-have-authorization` + per-call `y/N`), runtime enum validation, and Rich-escaped report tables |
+| 🩹 **Cleaner OWASP web scan findings** | `A06` (`Outdated Component Version Disclosed`) now requires an actual version string (eliminating false positives on bare names like `Server: cloudflare`), and `A05` skips the deprecated `X-XSS-Protection` header |
+
+> **Scope note on autonomy**: `offensive-ai` v4.0.0 is designed as a **bounded, human-gated** agentic framework — not unattended exploitation. Attack tools, pivots, egress probes, and multi-turn adversarial evaluations remain behind explicit authorization, per-call confirmation, immutable scope, and hard budgets. The CLI defaults to `--planner deterministic`; `--planner adaptive` is opt-in.
 
 ### New in v3.2.0 — Autonomous Pentest Orchestrator
 
@@ -71,6 +85,9 @@ See the [Agentic REPL docs](https://docs.offensive-ai.org/agent) for the full au
 | 📖 **Docs** | Now published at [docs.offensive-ai.org](https://docs.offensive-ai.org) |
 
 > No backward-compatible shim is provided — pin to a pre-3.0.0 release if you depend on the old `offsec_ai` import path or `offsec-ai` PyPI name.
+
+<details>
+<summary><strong>Previous v2.x releases (v2.0.0 – v2.9.0)</strong></summary>
 
 ### New in v2.9.0 — Blockchain Node Security
 
@@ -159,6 +176,8 @@ See the [Agentic REPL docs](https://docs.offensive-ai.org/agent) for the full au
 | 🔌 **MCP Security Scanner** | Enumerate tools/resources/prompts, detect CVEs, check auth posture (HTTP, SSE, stdio) |
 | ⚔️ **MCP Attacker** | Authorized active testing: auth bypass, path traversal, tool injection, command injection; optional `--llm-judge` for attack-path narrative |
 | 🛡️ **Authorization Gating** | `MCPAttacker(authorized=False)` raises `AuthorizationRequired`; `--i-have-authorization` flag required at CLI |
+
+</details>
 
 ### Infrastructure Security
 
@@ -388,22 +407,70 @@ See the full [Agentic REPL documentation](offensive-ai-docs/agent.md) for the to
 
 ## Autonomous Pentest Orchestrator
 
-`offensive-ai pentest` plans and executes an entire engagement toward a stated goal and scope, instead of answering one natural-language instruction at a time. It reuses the same tool registry and authorization gate as `agent` — recon and scan tools run freely, attack tools still require `--i-have-authorization` plus a per-call y/N confirmation.
+`offensive-ai pentest` plans and executes an entire multi-phase engagement toward a stated goal and scope, instead of answering one natural-language instruction at a time. It reuses the same tool registry and authorization gate as `agent` — recon and scan tools run freely, while attack tools, pivot attempts, and egress probes require `--i-have-authorization` plus a per-call y/N confirmation (`--non-interactive` auto-declines every confirmation).
 
 ```bash
-# Scan-only engagement
-offensive-ai pentest --goal "assess exposure" --target mcp.example.com
+# Scan-only engagement with Gemini backend (attack tools are never offered)
+offensive-ai pentest --goal "assess exposure" --target example.com \
+  --provider gemini --model gemini-2.5-flash --non-interactive --output report.json
+
+# Adaptive AI/Agent/API assessment with L7 fingerprinting, OpenAPI v3, and env-var target auth (v4.0.0)
+export TARGET_API_KEY="<token>"
+offensive-ai pentest --goal "assess LLM and API exposure" \
+  --target https://api.example.com/v1/chat/completions \
+  --planner adaptive --target-auth-env TARGET_API_KEY \
+  --openapi https://api.example.com/openapi.json \
+  --provider gemini --non-interactive --output report.json
 
 # Unlock attack tools for this engagement (still asks y/N before each one)
-offensive-ai pentest --goal "full assessment" --target 10.0.0.5 --i-have-authorization
+offensive-ai pentest --goal "full assessment" --target 10.0.0.5 \
+  --i-have-authorization --llm-judge
+
+# Lateral movement mode (bounded credential reuse across declared targets, v4.0.0)
+offensive-ai pentest --goal "assume breach" \
+  --target app-a.example.com --target app-b.example.com \
+  --i-have-authorization --lateral-movement --max-pivot-hops 3
+
+# Lateral movement + bounded operator-host egress reachability validation (v4.0.0)
+offensive-ai pentest --goal "assume breach + egress check" \
+  --target app-a.example.com --target app-b.example.com \
+  --i-have-authorization --lateral-movement \
+  --egress-validation --egress-validation-endpoint validator.example.com:443 \
+  --egress-ports 80,443,53,22
 
 # Continue a paused or budget-exhausted engagement
 offensive-ai pentest --resume 3f9c2b1a... --max-steps 80
 ```
 
-Each run plans recon (open-port protocol hints) -> a matched scan tool (`scan_k8s`, `scan_blockchain`, `scan_openclaw`, `scan_owasp`) -> an optional authorized attack on critical/high findings -> cross-tool exploit-chain correlation -> a consolidated JSON/console report, all bounded by `--max-steps`/`--max-duration-seconds`/`--max-attack-calls` so a run can never loop indefinitely against a target.
+Each run plans recon (open-port protocol hints) → matched scan tool(s) → optional authorized attack → optional bounded pivot & operator-host egress validation → cross-tool exploit-chain correlation → a consolidated JSON/console report, all bounded by `--max-steps` (default `40`, ceiling `500`), `--max-duration-seconds` (default `1800`, ceiling `86400`), `--max-attack-calls` (default `10`, ceiling `100`), `--max-pivot-hops` (default `3`, ceiling `10`), and `--egress-ports` (default `80,443,53,22`, ceiling `25` unique ports).
 
-See the full [Pentest Orchestrator documentation](offensive-ai-docs/pentest.md) for the budget/termination model, report schema, and Python API.
+### Python API (Hybrid Adaptive Planner, `SPEC-003`)
+
+```python
+import asyncio
+from offensive_ai.core.agent_llm import AgentLLMClient
+from offensive_ai.core.engagement_models import EngagementBudget
+from offensive_ai.core.engagement_orchestrator import EngagementOrchestrator
+
+async def main():
+    llm = AgentLLMClient(provider="gemini", model="gemini-2.5-flash")
+    orchestrator = EngagementOrchestrator(
+        llm=llm,
+        authorized=False,          # scan-only; True + confirm_callback unlocks attacks
+        planner_mode="adaptive",   # deterministic recon + validated LLM proposals
+    )
+    state = await orchestrator.run(
+        goal="assess exposure",
+        targets=["example.com"],
+        budget=EngagementBudget(max_steps=20),
+    )
+    report = orchestrator.build_report(state)
+    print(report.status, report.findings_by_severity)
+
+asyncio.run(main())
+```
+
+See the full [Pentest Orchestrator docs](https://docs.offensive-ai.org/pentest) for the budget/termination model, report schema (`pivot_graph`, `egress_probe_results`), and safety controls.
 
 ---
 
@@ -1361,6 +1428,7 @@ offensive-ai --help
 
 Commands:
   agent               Interactive REPL agent: natural language -> tool-calling LLM -> scanners/attackers
+  pentest             Autonomous multi-phase engagement orchestrator (with optional --lateral-movement / --egress-validation)
   ai-owasp-scan       Probe a live LLM/AI endpoint for AI OWASP Top 10
   mcp-scan            Scan an MCP endpoint for security vulnerabilities
   mcp-attack          Perform authorized active testing against an MCP server
@@ -1452,14 +1520,19 @@ See [Docker documentation](https://docs.offensive-ai.org) for the full Docker re
 
 | Variable | Description |
 |----------|-------------|
-| `OPENAI_API_KEY` | Enable OpenAI-based LLM judge |
-| `ANTHROPIC_API_KEY` | Enable Anthropic-based LLM judge |
-| `OFFENSIVE_AI_LLM_BASE_URL` | Custom OpenAI-compatible base URL for LLM judge |
+| `GEMINI_API_KEY` | Enable Google Gemini provider (highest priority; default model `gemini-2.5-flash`) |
+| `ANTHROPIC_API_KEY` | Enable Anthropic provider (second priority) |
+| `OPENAI_API_KEY` | Enable OpenAI provider (third priority) |
+| `OFFENSIVE_AI_LLM_MODEL` | Override default model for the selected LLM provider |
+| `OFFENSIVE_AI_LLM_BASE_URL` | Custom OpenAI-compatible base URL for LLM judge / agent |
+| `OFFENSIVE_AI_ENGAGEMENT_DIR` | Override persisted engagement directory (default `~/.offensive_ai/engagements`) |
 
 ### Optional Extras
 
 ```bash
-pip install "offensive-ai[ai]"   # Adds openai + anthropic for LLM judge
+pip install "offensive-ai[gemini]"  # Google Gemini for agent / pentest / LLM judge
+pip install "offensive-ai[ai]"      # OpenAI + Anthropic for agent / pentest / LLM judge
+pip install "offensive-ai[agent]"   # prompt_toolkit for interactive agent REPL
 ```
 
 ---
@@ -1468,7 +1541,9 @@ pip install "offensive-ai[ai]"   # Adds openai + anthropic for LLM judge
 
 This tool is designed for **authorized security assessments only**.
 
-- Active attack features display an authorization banner and require `--i-have-authorization`
+- Active attack features, pivots, and egress probes require `--i-have-authorization` and per-call `y/N` confirmation (`--non-interactive` always fails closed and declines)
+- `ScopeGuard` enforces an immutable exact-match target allowlist — discovered hosts never auto-expand scope, including across `--resume`
+- `EgressValidator` is strictly connect-and-close from the operator host (no shell, session, or data exfiltration) and always transmits the unconfigurable `offensive-ai-egress-probe/<version>` marker
 - `MCPAttacker(authorized=False)` raises `AuthorizationRequired` at instantiation — cannot be bypassed
 - Default scan modes are passive (safe mode) and will not modify target systems
 - Do not use against systems you do not own or lack explicit written permission to test

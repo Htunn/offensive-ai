@@ -710,3 +710,54 @@ class TestCheckA10ExceptionHandling:
         with patch.object(scanner.header_checker, "check_headers", AsyncMock(side_effect=Exception("fail"))):
             findings = await scanner._check_a10_2025_exception_handling("example.com")
         assert isinstance(findings, list)
+
+
+@pytest.mark.asyncio
+class TestOwaspFalsePositiveFixes:
+    async def test_a06_skips_bare_server_name_without_version(self):
+        from offensive_ai.core.security_headers import HeaderAnalysisResult
+
+        scanner = OwaspScanner()
+        mock_header = HeaderAnalysisResult(
+            url="https://example.com",
+            status_code=200,
+            information_disclosure={"Server": "cloudflare"},
+        )
+        with patch.object(scanner.header_checker, "check_headers", AsyncMock(return_value=mock_header)):
+            findings = await scanner._check_a06_vulnerable_components("https://example.com")
+        assert findings == []
+
+    async def test_a06_flags_server_header_with_version(self):
+        from offensive_ai.core.security_headers import HeaderAnalysisResult
+
+        scanner = OwaspScanner()
+        mock_header = HeaderAnalysisResult(
+            url="https://example.com",
+            status_code=200,
+            information_disclosure={"Server": "nginx/1.18.0"},
+        )
+        with patch.object(scanner.header_checker, "check_headers", AsyncMock(return_value=mock_header)):
+            findings = await scanner._check_a06_vulnerable_components("https://example.com")
+        assert len(findings) == 1
+        assert findings[0].evidence == "Server: nginx/1.18.0"
+
+    async def test_a05_skips_deprecated_x_xss_protection_header(self):
+        from offensive_ai.core.security_headers import HeaderAnalysis, HeaderAnalysisResult
+
+        scanner = OwaspScanner()
+        mock_header = HeaderAnalysisResult(
+            url="https://example.com",
+            status_code=200,
+            headers={
+                "X-XSS-Protection": HeaderAnalysis(
+                    header_name="X-XSS-Protection",
+                    present=False,
+                    value=None,
+                    grade="F",
+                    issues=["Missing"],
+                ),
+            },
+        )
+        with patch.object(scanner.header_checker, "check_headers", AsyncMock(return_value=mock_header)):
+            findings = await scanner._check_a05_security_misconfiguration("https://example.com")
+        assert all("X-XSS-Protection" not in f.title for f in findings)
