@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
+from aiohttp.typedefs import Handler
 
 from ..exceptions import ConfigError
 from .reader import (
@@ -130,7 +131,7 @@ def _extract_session_token(request: web.Request) -> str | None:
 def _make_security_middleware(token: str, allowed_hosts: frozenset[str]) -> Any:
     @web.middleware
     async def _security_middleware(
-        request: web.Request, handler: Any
+        request: web.Request, handler: Handler
     ) -> web.StreamResponse:
         nonce = secrets.token_urlsafe(16)
         request[_CSP_NONCE_KEY] = nonce
