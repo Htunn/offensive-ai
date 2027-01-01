@@ -307,7 +307,7 @@ We follow [Semantic Versioning](https://semver.org/):
 
 **Do not** open public issues for security vulnerabilities. Instead:
 
-1. Email security concerns to: [security@example.com]
+1. Email security concerns to: htunnthuthu.linux@gmail.com
 2. Include detailed description
 3. Provide steps to reproduce
 4. Allow reasonable time for response
