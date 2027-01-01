@@ -33,6 +33,11 @@
 
 ## Features
 
+### New in v5.0.1 — SQLite Concurrency Fixes
+
+- **No repeat claim after a state save** (`--engine worker --store sqlite`): saving engagement state while a worker was claiming an intent could reset it to `pending`, so a second worker could run it again. This covers workers within one process; don't run the same engagement from several processes at once.
+- **Concurrent first open**: several processes creating a new SQLite database at once could fail with `database is locked`. Enabling WAL mode is now retried.
+
 ### New in v5.0.0 — Planner/Worker Engine, SQLite Dual-Graph Store & Local Console
 
 | Feature | Description |

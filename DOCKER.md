@@ -28,10 +28,19 @@ docker run --rm -v $(pwd):/work htunnthuthu/offensive-ai:latest \
 
 Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` via `-e` to enable `--llm-judge` enrichment on any scan command.
 
+## What's new in 5.0.1
+
+Two fixes for the SQLite store (`--store sqlite`):
+
+- A state save could reset a just-claimed task to `pending`, letting a second worker run it again (fixed for workers within one process).
+- Opening a new database from several processes at once could fail with `database is locked`.
+
+Full history: [CHANGELOG](https://github.com/Htunn/offensive-ai/blob/main/CHANGELOG.md)
+
 ## Tags
 
 - `latest` — most recent tagged release
-- `X.Y.Z` / `X.Y` / `X` — semantic version pins
+- `X.Y.Z` / `X.Y` / `X` — semantic version pins, e.g. `htunnthuthu/offensive-ai:5.0.1`
 - Multi-arch: `linux/amd64`, `linux/arm64`
 
 ## Links
