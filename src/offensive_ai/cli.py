@@ -5619,3 +5619,110 @@ def _display_pentest_report(report: Any, engagement_id: str) -> None:
             )
         console.print(egress_table)
 
+
+_CONSOLE_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+@main.command("console")
+@click.option(
+    "--db-path", "db_path", default=None, metavar="PATH",
+    help="SQLite database to open read-only (default ~/.offensive_ai/offensive_ai.db).",
+)
+@click.option(
+    "--host", "host", default="127.0.0.1", show_default=True, metavar="HOST",
+    help="Bind host. Non-loopback values require --i-understand-non-loopback.",
+)
+@click.option(
+    "--port", "port", default=8787, show_default=True,
+    type=click.IntRange(1, 65535),
+    help="Bind port.",
+)
+@click.option(
+    "--i-understand-non-loopback", "i_understand_non_loopback", is_flag=True, default=False,
+    help="Explicitly confirm binding the read-only console to a non-loopback host "
+    "(exposes assessment data beyond this machine; NOT recommended).",
+)
+@click.option(
+    "--open-browser", "open_browser", is_flag=True, default=False,
+    help="Opt-in: automatically open the one-time console link in a local browser. "
+    "NOT the default: webbrowser.open() passes the token-bearing URL as a visible "
+    "command-line argument to the browser-launcher subprocess, which other local "
+    "users on a shared host could read via `ps`/procfs (SEC-001). The link is "
+    "always printed to stdout regardless of this flag.",
+)
+@click.option(
+    "--no-browser", "no_browser", is_flag=True, default=False, hidden=True,
+    help="Deprecated, no-op: the console no longer auto-opens a browser by default, "
+    "so there is nothing left to suppress. Kept only for command-line compatibility.",
+)
+def console_command(
+    db_path: Optional[str],
+    host: str,
+    port: int,
+    i_understand_non_loopback: bool,
+    open_browser: bool,
+    no_browser: bool,
+) -> None:
+    """Start the optional local read-only web console over a SQLite dual-graph database.
+
+    Browses engagements, the global Asset Graph, per-engagement Exploration Graph
+    lineage, findings, exploit chains, pivot/egress probe results, and redacted
+    HTTP evidence (SPEC-006/SPEC-007 ``--store sqlite`` databases) in a browser.
+
+    Strictly read-only: this command never launches scans or attack tools, and it
+    opens the database via a SQLite ``mode=ro`` URI, so it cannot mutate the
+    engagement audit trail (CONSTITUTION.md SS1/SS2). Binds to 127.0.0.1 by default
+    with a one-time, per-session access token printed to stdout only. The browser is
+    not opened automatically unless ``--open-browser`` is passed (SEC-001): autolaunch
+    exposes the token in the browser-launcher process's argv, which other local users
+    could observe via `ps`/procfs.
+
+    \b
+    Examples:
+        offensive-ai console
+        offensive-ai console --db-path ./offensive_ai.db --port 9090
+        offensive-ai console --open-browser
+    """
+    if host not in _CONSOLE_LOOPBACK_HOSTS and not i_understand_non_loopback:
+        console.print(
+            "[red]Error:[/red] --host "
+            + rich_escape(host)
+            + " is not loopback. Pass --i-understand-non-loopback to confirm you intend to "
+              "expose this read-only console beyond 127.0.0.1 (NOT recommended)."
+        )
+        sys.exit(1)
+
+    # Lazy-import aiohttp and the console package: zero impact on the base install
+    # when the console is never used (AC-5 / G-3).
+    try:
+        import aiohttp  # noqa: F401
+    except ImportError:
+        console.print(
+            "[red]Error:[/red] The local web console requires the optional 'aiohttp' "
+            "dependency, which is not installed. Install it with: "
+            + rich_escape("pip install 'offensive-ai[console]'")
+        )
+        sys.exit(1)
+
+    from .core.dual_graph_store import DEFAULT_DB_PATH
+    from .console.app import run_console_server
+
+    resolved_db_path = Path(db_path).expanduser() if db_path else DEFAULT_DB_PATH
+
+    # SEC-001: --no-browser is a deprecated no-op kept for CLI compatibility — the
+    # console never auto-opens a browser unless --open-browser is explicitly passed.
+    del no_browser
+
+    try:
+        run_console_server(
+            db_path=resolved_db_path,
+            host=host,
+            port=port,
+            open_browser=open_browser,
+        )
+    except ConfigError as exc:
+        console.print(f"[red]Error:[/red] {rich_escape(str(exc))}")
+        sys.exit(1)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Console stopped.[/yellow]")
+

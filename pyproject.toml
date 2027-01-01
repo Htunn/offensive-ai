@@ -80,6 +80,9 @@ gemini = [
 agent = [
     "prompt_toolkit>=3.0.0",
 ]
+console = [
+    "aiohttp>=3.9.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/htunn/offensive-ai"
