@@ -23,7 +23,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"/></a>
 </p>
 
-**Bounded, human-gated agentic offensive-security framework for authorized red-team engagements.**
+**ARTEX-inspired bounded agentic framework for authorized red-team engagements.**
 
 `offensive-ai` is a Python library and CLI that combines autonomous multi-phase pentest orchestration (`offensive-ai pentest` with optional lateral movement and bounded egress validation), a hybrid LLM-driven adaptive planner (`AdaptiveEngagementPlanner`), and an interactive native tool-calling REPL (`offensive-ai agent`) with classic network recon, AI/LLM security testing ([OWASP LLM Top 10](https://owasp.org/www-project-top-10-for-large-language-model-applications/), [MCP](https://modelcontextprotocol.io), A2A, OpenClaw), and infrastructure scanners.
 
@@ -57,7 +57,7 @@
 | 🛡️ **Fail-closed safety boundaries** | Budgeted `egress_probe` steps counted against `max_steps` / `max_attack_calls`, `--resume` endpoint re-validation, fail-closed missing-callback handling, dual authorization gate (`--i-have-authorization` + per-call `y/N`), runtime enum validation, and Rich-escaped report tables |
 | 🩹 **Cleaner OWASP web scan findings** | `A06` (`Outdated Component Version Disclosed`) now requires an actual version string (eliminating false positives on bare names like `Server: cloudflare`), and `A05` skips the deprecated `X-XSS-Protection` header |
 
-> **Scope note on autonomy**: `offensive-ai` v4.0.0 is designed as a **bounded, human-gated** agentic framework — not unattended exploitation. Attack tools, pivots, egress probes, and multi-turn adversarial evaluations remain behind explicit authorization, per-call confirmation, immutable scope, and hard budgets. The CLI defaults to `--planner deterministic`; `--planner adaptive` is opt-in.
+> **Scope note on autonomy**: `offensive-ai` is an **ARTEX-inspired bounded agentic framework** — autonomous planning and concurrent execution for recon/scan, not unattended exploitation. Attack tools, pivots, egress probes, and multi-turn adversarial evaluations remain behind explicit authorization, per-call confirmation, immutable scope, and hard budgets, per `CONSTITUTION.md` §1 (Dual Authorization Gate) and §3 (Bounded Autonomy). The CLI defaults to `--planner deterministic` and `--engine sequential`; `--planner adaptive` and `--engine worker` are opt-in.
 
 ### New in v3.2.0 — Autonomous Pentest Orchestrator
 
