@@ -33,6 +33,18 @@
 
 ## Features
 
+### New in v5.0.0 — Planner/Worker Engine, SQLite Dual-Graph Store & Local Console
+
+| Feature | Description |
+|---------|-------------|
+| ⚡ **Bounded concurrent Planner/Worker engine (`--engine worker --workers N`)** | Opt-in ARTEX-inspired execution engine: a planner emits validated `Intent` items into a queue, disposable `asyncio` workers (`1..8`, default `4`) claim and execute them concurrently, and active intents serialize through a single approval gate (never interleaved prompts). Strict planner-no-exec isolation — the planner never holds a tool-handler or `AgentSession` reference. Default remains the unchanged `sequential` engine (`SPEC-005`) |
+| 🗄️ **SQLite dual-graph store (`--store sqlite --db-path PATH`)** | Opt-in embedded-SQLite backend (WAL mode) alongside the unchanged default JSON store: a cross-engagement **Asset Graph** and a per-engagement **Exploration Graph** linking intents → findings → exploit chains → HTTP evidence, plus an atomic SQLite-backed intent queue for the worker engine (`SPEC-006`) |
+| 🌐 **Centralized HTTP evidence & egress governor** | Redacted HTTP request/response capture linked to findings via `evidence_ref`, bounded egress/pivot endpoint governance reusing the lateral-movement `ScopeGuard`, per-host rate limiting (`--rate-limit-rps`), and offline `.har` import (`--import-har`) (`SPEC-007`) |
+| 🖥️ **Optional local read-only web console (`offensive-ai console`)** | Purely additive, opt-in CLI subcommand to browse `--store sqlite` engagements, the Asset/Exploration Graphs, finding lineage, and redacted HTTP evidence in a browser — zero mutating routes, binds to `127.0.0.1` only, per-session token auth, strict CSP, and zero new mandatory dependencies (`SPEC-008`) |
+| 🔐 **Console hardening** | Host allowlist (anti-DNS-rebinding), ephemeral `secrets.token_urlsafe(32)` session token exchanged into an `HttpOnly; SameSite=Strict; Secure` cookie, per-response nonce CSP with zero external CDNs, `textContent`/`createElement`-only DOM rendering (no `innerHTML` sinks), and browser auto-launch kept opt-in (`--open-browser`) to avoid leaking the one-time token via process argv |
+
+> **Scope note**: all of `SPEC-005`–`SPEC-008` is purely additive and backward-compatible — the default engine is still `sequential`, the default store is still `json`, and the console never launches scans, executes attack tools, or mutates engagement/authorization state. Zero new mandatory dependencies (`aiohttp` was already required).
+
 ### New in v4.0.0 — Bounded Agentic Offensive Framework
 
 | Feature | Description |
@@ -440,6 +452,14 @@ offensive-ai pentest --goal "assume breach + egress check" \
 
 # Continue a paused or budget-exhausted engagement
 offensive-ai pentest --resume 3f9c2b1a... --max-steps 80
+
+# Bounded concurrent Planner/Worker engine + SQLite dual-graph store (v5.0.0)
+offensive-ai pentest --goal "assess cluster concurrently" \
+  --target 10.0.0.5 --target 10.0.0.6 --target 10.0.0.7 \
+  --engine worker --workers 4 --store sqlite --non-interactive
+
+# Offline .har import into the SQLite Asset/Exploration Graph + HTTP evidence (v5.0.0)
+offensive-ai pentest --resume 3f9c2b1a... --store sqlite --import-har capture.har
 ```
 
 Each run plans recon (open-port protocol hints) → matched scan tool(s) → optional authorized attack → optional bounded pivot & operator-host egress validation → cross-tool exploit-chain correlation → a consolidated JSON/console report, all bounded by `--max-steps` (default `40`, ceiling `500`), `--max-duration-seconds` (default `1800`, ceiling `86400`), `--max-attack-calls` (default `10`, ceiling `100`), `--max-pivot-hops` (default `3`, ceiling `10`), and `--egress-ports` (default `80,443,53,22`, ceiling `25` unique ports).
@@ -471,6 +491,29 @@ asyncio.run(main())
 ```
 
 See the full [Pentest Orchestrator docs](https://docs.offensive-ai.org/pentest) for the budget/termination model, report schema (`pivot_graph`, `egress_probe_results`), and safety controls.
+
+---
+
+## Local Web Console (v5.0.0)
+
+`offensive-ai console` is an optional, purely read-only local web UI for browsing a `--store sqlite` engagement database — the Asset Graph, Exploration Graph, finding lineage, and redacted HTTP evidence — without writing ad-hoc SQL queries. It never launches scans, executes attack tools, or mutates engagement/authorization state.
+
+```bash
+# Run an engagement against the SQLite store first
+offensive-ai pentest --goal "assess exposure" --target example.com \
+  --store sqlite --non-interactive
+
+# Then browse it locally (binds to 127.0.0.1 by default)
+offensive-ai console --db-path ~/.offensive_ai/offensive_ai.db
+# -> offensive-ai console listening on http://127.0.0.1:8787/
+# -> Open this one-time link to sign in: http://127.0.0.1:8787/?token=<token>
+
+# Opt-in browser auto-launch (off by default — the token would otherwise
+# appear in the browser process's argv, visible to other local users via `ps`)
+offensive-ai console --db-path ~/.offensive_ai/offensive_ai.db --open-browser
+```
+
+Security defaults: binds to `127.0.0.1` only (`--i-understand-non-loopback` required to override), strictly `GET`/`HEAD` routes over a SQLite `mode=ro` + `PRAGMA query_only=ON` connection, a `Host` header allowlist against DNS rebinding, an ephemeral per-session token exchanged into an `HttpOnly; SameSite=Strict; Secure` cookie, a strict nonce-based CSP with zero external CDNs, and a `textContent`/`createElement`-only UI (no `innerHTML` sinks). Exits non-zero with an install hint if the `console` package import fails. Zero new mandatory dependencies.
 
 ---
 
