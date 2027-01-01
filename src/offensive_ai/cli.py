@@ -5397,6 +5397,12 @@ def pentest_command(
             "--egress-validation; use --engine sequential for those modes."
         )
         sys.exit(1)
+    if import_har and store_backend.lower() != "sqlite":
+        console.print("[red]Error:[/red] --import-har requires --store sqlite.")
+        sys.exit(1)
+    if rate_limit_rps is not None and rate_limit_rps <= 0:
+        console.print("[red]Error:[/red] --rate-limit-rps must be greater than 0.")
+        sys.exit(1)
 
     parsed_egress_ports: Optional[list[int]] = None
     try:
@@ -5448,12 +5454,6 @@ def pentest_command(
         except ConfigError as exc:
             console.print(f"[red]Error:[/red] {rich_escape(str(exc))}")
             sys.exit(1)
-    elif import_har:
-        console.print("[red]Error:[/red] --import-har requires --store sqlite.")
-        sys.exit(1)
-    if rate_limit_rps is not None and rate_limit_rps <= 0:
-        console.print("[red]Error:[/red] --rate-limit-rps must be greater than 0.")
-        sys.exit(1)
 
     orchestrator = EngagementOrchestrator(
         llm=llm,
