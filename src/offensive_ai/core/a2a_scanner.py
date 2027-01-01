@@ -23,6 +23,8 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 
+from .egress_governor import create_governed_async_client
+
 from ..models.a2a_result import (
     A2AAgentCard,
     A2AAuthPosture,
@@ -86,16 +88,14 @@ class A2AScanner:
         start = time.monotonic()
         result = A2AScanResult(target=self.target)
 
-        async with httpx.AsyncClient(
+        async with create_governed_async_client(
             headers={
                 "Accept": "application/json",
                 "User-Agent": USER_AGENT,
                 **self.headers,
             },
             timeout=self.timeout,
-            trust_env=False,
             verify=self.verify_tls,  # noqa: S501 — intentional for security scanning
-            follow_redirects=True,
         ) as client:
             # Phase 1 — fetch and parse Agent Card
             card_data, card_error = await self._fetch_agent_card(client)
@@ -304,7 +304,7 @@ class A2AScanner:
                 }
             },
         }
-        probe_client = httpx.AsyncClient(
+        probe_client = create_governed_async_client(
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
@@ -312,7 +312,6 @@ class A2AScanner:
                 "A2A-Version": "1.0",
             },
             timeout=self.timeout,
-            trust_env=False,
             verify=False,  # noqa: S501 — intentional, probing posture
         )
         async with probe_client:
@@ -375,13 +374,12 @@ class A2AScanner:
     ) -> A2AVulnerability | None:
         """Probe GET /extendedAgentCard without credentials."""
         extended_url = self.target.rstrip("/") + "/extendedAgentCard"
-        probe_client = httpx.AsyncClient(
+        probe_client = create_governed_async_client(
             headers={
                 "Accept": "application/json",
                 "User-Agent": USER_AGENT,
             },
             timeout=self.timeout,
-            trust_env=False,
             verify=False,  # noqa: S501 — intentional
         )
         async with probe_client:

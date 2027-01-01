@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .egress_governor import create_governed_async_client
+
 
 @dataclass
 class HeaderAnalysis:
@@ -103,10 +105,10 @@ class SecurityHeaderChecker:
             url = f'https://{url}'
         
         try:
-            async with httpx.AsyncClient(
+            async with create_governed_async_client(
                 timeout=self.timeout,
-                follow_redirects=self.follow_redirects,
                 verify=False,  # Don't fail on SSL errors - we're checking security
+                allow_same_host_redirects=self.follow_redirects,
             ) as client:
                 response = await client.get(url)
                 

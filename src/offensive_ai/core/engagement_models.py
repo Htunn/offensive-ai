@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from ..exceptions import ConfigError
+from .intent_models import Intent
 
 SCHEMA_VERSION = 1
 
@@ -48,6 +49,7 @@ _MAX_DURATION_CEILING_SECONDS = 24 * 3600.0
 _MAX_ATTACK_CALLS_CEILING = 100
 _MAX_PIVOT_HOPS_CEILING = 10
 _MAX_EGRESS_PORTS_CEILING = 25
+_MAX_WORKERS_CEILING = 8
 DEFAULT_EGRESS_PORTS: tuple[int, ...] = (80, 443, 53, 22)
 
 
@@ -351,10 +353,14 @@ class EngagementState:
     egress_probe_results: list[EgressProbeResult] = field(default_factory=list)
     target_auth_env: str | None = None
     openapi_source: str | None = None
+    engine_mode: Literal["sequential", "worker"] = "sequential"
+    max_workers: int = 4
+    intents: list[Intent] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         self.max_pivot_hops = max(0, min(int(self.max_pivot_hops), _MAX_PIVOT_HOPS_CEILING))
+        self.max_workers = max(1, min(int(self.max_workers), _MAX_WORKERS_CEILING))
         self.egress_ports = normalize_egress_ports(self.egress_ports)
 
     @classmethod
@@ -374,6 +380,8 @@ class EngagementState:
         planner_mode: Literal["deterministic", "adaptive"] = "deterministic",
         target_auth_env: str | None = None,
         openapi_source: str | None = None,
+        engine_mode: Literal["sequential", "worker"] = "sequential",
+        max_workers: int = 4,
     ) -> "EngagementState":
         now = _utcnow_iso()
         return cls(
@@ -392,6 +400,8 @@ class EngagementState:
             egress_ports=list(egress_ports) if egress_ports is not None else list(DEFAULT_EGRESS_PORTS),
             target_auth_env=target_auth_env,
             openapi_source=openapi_source,
+            engine_mode=engine_mode,
+            max_workers=max_workers,
         )
 
     def touch(self) -> None:
@@ -424,6 +434,9 @@ class EngagementState:
             "egress_probe_results": [p.to_dict() for p in self.egress_probe_results],
             "target_auth_env": self.target_auth_env,
             "openapi_source": self.openapi_source,
+            "engine_mode": self.engine_mode,
+            "max_workers": self.max_workers,
+            "intents": [i.to_dict() for i in self.intents],
         }
 
     @classmethod
@@ -460,6 +473,9 @@ class EngagementState:
                 egress_probe_results=[EgressProbeResult.from_dict(p) for p in data.get("egress_probe_results", [])],
                 target_auth_env=data.get("target_auth_env"),
                 openapi_source=data.get("openapi_source"),
+                engine_mode=data.get("engine_mode", "sequential"),
+                max_workers=int(data.get("max_workers", 4)),
+                intents=[Intent.from_dict(i) for i in data.get("intents", [])],
                 schema_version=version,
             )
         except KeyError as exc:

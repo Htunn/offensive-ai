@@ -21,6 +21,7 @@ from typing import Any
 
 import httpx
 
+from .egress_governor import create_governed_async_client
 from ..models.postman_result import (
     PostmanEndpoint,
     PostmanEndpointResult,
@@ -99,11 +100,9 @@ class PostmanScanner:
         if self.max_endpoints is not None:
             endpoints = endpoints[: self.max_endpoints]
 
-        async with httpx.AsyncClient(
+        async with create_governed_async_client(
             timeout=self.timeout,
-            trust_env=False,
             verify=self.verify_tls,  # noqa: S501 — intentional for security scanning
-            follow_redirects=True,
         ) as client:
             for endpoint in endpoints:
                 endpoint_result = await self._probe_endpoint(client, endpoint)

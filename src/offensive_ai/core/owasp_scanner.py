@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .egress_governor import create_governed_async_client
+
 from ..models.owasp_result import (
     OwaspFinding,
     OwaspCategoryResult,
@@ -356,7 +358,7 @@ class OwaspScanner:
         
         # Check for rate limiting headers (passive)
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, verify=False) as client:
+            async with create_governed_async_client(timeout=self.timeout, verify=False) as client:
                 response = await client.get(target)
                 
                 # Check for rate limiting headers
@@ -525,8 +527,8 @@ class OwaspScanner:
         
         # Check for security.txt file (supply chain contact info)
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, verify=False) as client:
-                resp = await client.get(f"https://{target}/.well-known/security.txt", follow_redirects=True)
+            async with create_governed_async_client(timeout=self.timeout, verify=False) as client:
+                resp = await client.get(f"https://{target}/.well-known/security.txt")
                 if resp.status_code != 200:
                     findings.append(OwaspFinding(
                         category="A03_2025",
@@ -550,12 +552,12 @@ class OwaspScanner:
         
         # Check for Software Bill of Materials (SBOM)
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, verify=False) as client:
+            async with create_governed_async_client(timeout=self.timeout, verify=False) as client:
                 sbom_paths = ["/.well-known/sbom", "/sbom.json", "/sbom.xml"]
                 sbom_found = False
                 for path in sbom_paths:
                     try:
-                        resp = await client.get(f"https://{target}{path}", follow_redirects=True)
+                        resp = await client.get(f"https://{target}{path}")
                         if resp.status_code == 200:
                             sbom_found = True
                             break
@@ -613,9 +615,9 @@ class OwaspScanner:
         
         # Test for verbose error messages by requesting invalid paths
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, verify=False) as client:
+            async with create_governed_async_client(timeout=self.timeout, verify=False) as client:
                 # Request non-existent page to trigger 404
-                resp = await client.get(f"https://{target}/nonexistent-test-path-{int(time.time())}", follow_redirects=False)
+                resp = await client.get(f"https://{target}/nonexistent-test-path-{int(time.time())}")
                 
                 # Check if response contains stack trace indicators
                 if resp.status_code == 404:

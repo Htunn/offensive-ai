@@ -21,6 +21,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from .egress_governor import create_governed_async_client
 from ..models.openclaw_result import (
     OpenClawAttackReport,
     OpenClawAttackResult,
@@ -99,12 +100,10 @@ class OpenClawAttacker(BaseAttacker):
             **(headers or {}),
         }
 
-        async with httpx.AsyncClient(
+        async with create_governed_async_client(
             headers=extra_headers,
             timeout=httpx.Timeout(timeout),
-            follow_redirects=True,
             verify=False,  # noqa: S501 — intentional for security scanning
-            trust_env=False,
         ) as client:
 
             # Always run: unauthenticated API probes

@@ -25,6 +25,13 @@ from .adaptive_planner import AdaptiveEngagementPlanner
 from .agent_llm import AgentLLMClient, ToolSpec
 from .agent_session import AgentSession, ConfirmCallback
 from .agent_tools import ALL_TOOLS
+from .dual_graph_store import DualGraphStore
+from .egress_governor import (
+    DEFAULT_PER_HOST_RPS,
+    EgressGovernor,
+    TokenBucketRateLimiter,
+    egress_context,
+)
 from .egress_validator import EgressValidator
 from .engagement_models import (
     VALID_CREDENTIAL_KINDS,
@@ -40,8 +47,10 @@ from .engagement_planner import EngagementPlanner
 from .engagement_reporter import build_report
 from .engagement_store import EngagementStore
 from .findings_correlator import FindingsCorrelator
+from .http_evidence_recorder import EvidenceContext, HttpEvidenceRecorder
 from .lateral_movement_planner import LateralMovementPlanner, ScopeGuard, validate_egress_endpoint
 from .llm_judge import LLMJudge
+from .worker_engine import DEFAULT_PER_INTENT_TIMEOUT_SECONDS, PlannerWorkerEngine
 
 #: Error substrings that mean "the gate blocked/declined this call" (step should be
 #: recorded as ``skipped``, not ``done`` with an error result).
@@ -155,19 +164,29 @@ class EngagementOrchestrator:
         tools: list[ToolSpec] | None = None,
         authorized: bool = False,
         confirm_callback: ConfirmCallback | None = None,
-        store: EngagementStore | None = None,
+        store: EngagementStore | DualGraphStore | None = None,
         planner: EngagementPlanner | AdaptiveEngagementPlanner | None = None,
         planner_mode: str = "deterministic",
         judge: LLMJudge | None = None,
         lateral_movement_planner: LateralMovementPlanner | None = None,
         egress_validator: EgressValidator | None = None,
+        engine_mode: str = "sequential",
+        max_workers: int = 4,
+        per_intent_timeout: float = DEFAULT_PER_INTENT_TIMEOUT_SECONDS,
+        record_http: bool = True,
+        rate_limit_rps: float | None = None,
     ) -> None:
         self.llm = llm or AgentLLMClient()
         self.tools = tools if tools is not None else ALL_TOOLS
         self.authorized = authorized
         self.confirm_callback = confirm_callback
-        self.store = store or EngagementStore()
+        self.store: EngagementStore | DualGraphStore = store or EngagementStore()
         self.planner_mode = planner_mode
+        self.engine_mode = engine_mode
+        self.max_workers = max(1, min(int(max_workers), 8))
+        self.per_intent_timeout = per_intent_timeout
+        self.record_http = record_http
+        self.rate_limit_rps = rate_limit_rps
         if planner is not None:
             self.planner: EngagementPlanner | AdaptiveEngagementPlanner = planner
         elif planner_mode == "adaptive":
@@ -177,6 +196,12 @@ class EngagementOrchestrator:
         self.lateral_movement_planner = lateral_movement_planner or LateralMovementPlanner()
         self.egress_validator = egress_validator or EgressValidator()
         self.correlator = FindingsCorrelator(judge=judge)
+
+    def _save_state(self, state: EngagementState, *, extra_secrets: tuple[str, ...] = ()) -> None:
+        if isinstance(self.store, DualGraphStore):
+            self.store.save(state, extra_secrets=extra_secrets)
+        else:
+            self.store.save(state)
 
     async def run(
         self,
@@ -229,6 +254,8 @@ class EngagementOrchestrator:
                 egress_ports=egress_ports,
                 target_auth_env=target_auth_env,
                 openapi_source=openapi_source,
+                engine_mode="worker" if self.engine_mode == "worker" else "sequential",
+                max_workers=self.max_workers,
             )
             self.store.save(state)
 
@@ -243,6 +270,20 @@ class EngagementOrchestrator:
         # Request-time secret resolution (never stored in PlanStep.arguments or JSON, SDR-003).
         resolved_auth_token: str | None = (
             resolve_target_auth_token(state.target_auth_env) if state.target_auth_env else None
+        )
+        save_secrets: tuple[str, ...] = (resolved_auth_token,) if resolved_auth_token else ()
+
+        # Centralized egress governor & optional SQLite HTTP evidence recorder (SPEC-007).
+        per_host_rps = self.rate_limit_rps if self.rate_limit_rps is not None else DEFAULT_PER_HOST_RPS
+        limiter = TokenBucketRateLimiter(
+            per_host_rps=per_host_rps,
+            global_rps=max(30.0, per_host_rps * 3.0),
+        )
+        governor = EgressGovernor(guard, rate_limiter=limiter)
+        recorder: HttpEvidenceRecorder | None = (
+            HttpEvidenceRecorder(self.store, engagement_id=state.engagement_id, extra_secrets=save_secrets)
+            if (self.record_http and isinstance(self.store, DualGraphStore))
+            else None
         )
         if state.openapi_source and not any(t.name == "scan_openapi" for t in session_tools):
             async def _scan_openapi_handler(source: str, max_operations: int = 50) -> dict[str, Any]:
@@ -314,12 +355,39 @@ class EngagementOrchestrator:
                     requires_authorization=True,
                 )
             )
+        if state.engine_mode == "worker" or self.engine_mode == "worker":
+            if state.lateral_movement_enabled or state.egress_validation_enabled:
+                raise ConfigError(
+                    "--engine worker does not yet support --lateral-movement or --egress-validation; "
+                    "use --engine sequential for those modes."
+                )
+            engine = PlannerWorkerEngine(
+                planner=self.planner,
+                llm=self.llm,
+                tools=session_tools,
+                engagement_store=self.store,
+                extract_target_fn=_extract_step_target,
+                extract_findings_fn=_extract_findings,
+                confirm_callback=self.confirm_callback,
+                per_intent_timeout=self.per_intent_timeout,
+                governor=governor,
+                recorder=recorder,
+            )
+            state = await engine.run(
+                state,
+                effective_authorized=effective_authorized,
+                resolved_auth_token=resolved_auth_token,
+            )
+            state.chains = await self.correlator.correlate(state.findings)
+            self._save_state(state, extra_secrets=save_secrets)
+            return state
+
         session = AgentSession(
             llm=self.llm, tools=session_tools, authorized=effective_authorized, confirm_callback=self.confirm_callback
         )
 
         state.status = "running"
-        self.store.save(state)
+        self._save_state(state, extra_secrets=save_secrets)
         start_time = time.monotonic()
         probed_targets: set[str] = {p.pivot_target for p in state.egress_probe_results}
 
@@ -362,8 +430,13 @@ class EngagementOrchestrator:
             step.status = "running"
             if active_edge is not None:
                 active_edge.status = "running"
-            self.store.save(state)
+            self._save_state(state, extra_secrets=save_secrets)
 
+            ev_ctx = EvidenceContext(
+                engagement_id=state.engagement_id,
+                intent_id=step.step_id,
+                source_tool=step.tool_name,
+            )
             try:
                 exec_args = dict(step.arguments)
                 if resolved_auth_token and step.tool_name in ("guardrail_bench", "llm_conversation_attack"):
@@ -372,7 +445,8 @@ class EngagementOrchestrator:
                 elif resolved_auth_token and step.tool_name == "scan_ai_owasp":
                     # Inject runtime Authorization header without exposing it in prompts or JSON (MNT-001).
                     exec_args["headers"] = {"Authorization": f"Bearer {resolved_auth_token}"}
-                result = await session.execute_tool(step.tool_name, exec_args)
+                with egress_context(governor=governor, recorder=recorder, evidence_ctx=ev_ctx):
+                    result = await session.execute_tool(step.tool_name, exec_args)
             except Exception as exc:  # tool handlers already self-catch; last-resort guard
                 result = {"error": redact_secrets(str(exc), extra_secrets=(resolved_auth_token or "",))}
 
@@ -426,7 +500,7 @@ class EngagementOrchestrator:
                         ),
                     )
                     state.plan.append(probe_step)
-                    self.store.save(state)
+                    self._save_state(state, extra_secrets=save_secrets)
 
                     if self.confirm_callback is None:
                         probe_result: dict[str, Any] = {
@@ -447,10 +521,17 @@ class EngagementOrchestrator:
                             state.egress_probe_results.extend(probe_objects)
                             probed_targets.add(active_edge.dest_target)
 
-            self.store.save(state)
+            self._save_state(state, extra_secrets=save_secrets)
+            if isinstance(self.store, DualGraphStore) and ev_ctx.last_evidence_ref:
+                self.store.attach_evidence_ref(
+                    state.engagement_id,
+                    intent_id=step.step_id,
+                    evidence_ref=ev_ctx.last_evidence_ref,
+                    target=target or None,
+                )
 
         state.chains = await self.correlator.correlate(state.findings)
-        self.store.save(state)
+        self._save_state(state, extra_secrets=save_secrets)
         return state
 
     def build_report(self, state: EngagementState) -> EngagementReport:

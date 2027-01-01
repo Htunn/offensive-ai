@@ -27,7 +27,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-
+from .egress_governor import create_governed_async_client
 from ..utils.constants import USER_AGENT
 logger = logging.getLogger(__name__)
 
@@ -93,15 +93,13 @@ class OpenClawScanner:
         result = OpenClawScanResult(target=self._target, port=self._port)
 
         try:
-            async with httpx.AsyncClient(
+            async with create_governed_async_client(
                 headers={
                     "User-Agent": USER_AGENT,
                     **self.headers,
                 },
                 timeout=self._timeout_config,
-                follow_redirects=True,
                 verify=False,  # noqa: S501 — intentional for security scanning
-                trust_env=False,
             ) as client:
                 # Phase 1: Fingerprint
                 result.is_openclaw = await self._fingerprint(client, result)

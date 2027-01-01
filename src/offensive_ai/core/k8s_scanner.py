@@ -30,6 +30,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from .egress_governor import create_governed_async_client
 from ..exceptions import TargetUnreachableError
 from ..models.k8s_result import (
     K8sComponent,
@@ -133,12 +134,10 @@ class K8sScanner:
         result = K8sScanResult(target=self._target, ports=self._ports)
 
         try:
-            async with httpx.AsyncClient(
+            async with create_governed_async_client(
                 headers={"User-Agent": USER_AGENT, **self.headers},
                 timeout=httpx.Timeout(self.timeout, connect=10.0),
-                follow_redirects=True,
                 verify=False,  # noqa: S501 — intentional; security scanning of self-signed certs
-                trust_env=False,
             ) as client:
                 # Phase 1: Discover and fingerprint accessible components
                 await self._phase_discover(client, result)

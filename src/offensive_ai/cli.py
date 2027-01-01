@@ -5296,6 +5296,40 @@ def agent_command(i_have_authorization: bool, provider: Optional[str], model: Op
     "--openapi", "openapi_source", default=None, metavar="PATH_OR_URL",
     help="Optional OpenAPI v3 JSON file path or in-scope URL to ingest alongside engagement targets.",
 )
+@click.option(
+    "--engine", "engine_mode",
+    type=click.Choice(["sequential", "worker"], case_sensitive=False),
+    default="sequential",
+    show_default=True,
+    help="Execution engine: sequential loop (default) or ARTEX-inspired concurrent Planner/Worker engine.",
+)
+@click.option(
+    "--workers", "max_workers", default=4, show_default=True, type=int,
+    help="Number of concurrent workers when --engine worker is enabled (hard ceiling 8).",
+)
+@click.option(
+    "--store", "store_backend",
+    type=click.Choice(["json", "sqlite"], case_sensitive=False),
+    default="json",
+    show_default=True,
+    help="Persistence backend: local JSON files (default) or embedded SQLite dual-graph store.",
+)
+@click.option(
+    "--db-path", "db_path", default=None, metavar="PATH",
+    help="Optional SQLite database path when --store sqlite is used (default ~/.offensive_ai/offensive_ai.db).",
+)
+@click.option(
+    "--no-record-http", "no_record_http", is_flag=True, default=False,
+    help="Disable automatic HTTP evidence recording when --store sqlite is used.",
+)
+@click.option(
+    "--rate-limit-rps", "rate_limit_rps", default=None, type=float,
+    help="Optional per-host outbound HTTP rate limit (requests/sec; default 10.0 RPS).",
+)
+@click.option(
+    "--import-har", "import_har", default=None, metavar="PATH",
+    help="Optional local .har capture to import offline into SQLite http_evidence & Asset Graph.",
+)
 def pentest_command(
     goal: str,
     targets: tuple[str, ...],
@@ -5317,6 +5351,13 @@ def pentest_command(
     planner_mode: str,
     target_auth_env: Optional[str],
     openapi_source: Optional[str],
+    engine_mode: str,
+    max_workers: int,
+    store_backend: str,
+    db_path: Optional[str],
+    no_record_http: bool,
+    rate_limit_rps: Optional[float],
+    import_har: Optional[str],
 ) -> None:
     """Autonomous pentest engagement: recon -> scan -> (authorized) attack -> correlate -> report.
 
@@ -5349,6 +5390,12 @@ def pentest_command(
         sys.exit(1)
     if egress_validation and not egress_validation_endpoint:
         console.print("[red]Error:[/red] --egress-validation requires --egress-validation-endpoint HOST:PORT.")
+        sys.exit(1)
+    if engine_mode.lower() == "worker" and (lateral_movement or egress_validation):
+        console.print(
+            "[red]Error:[/red] --engine worker does not yet support --lateral-movement or "
+            "--egress-validation; use --engine sequential for those modes."
+        )
         sys.exit(1)
 
     parsed_egress_ports: Optional[list[int]] = None
@@ -5393,12 +5440,32 @@ def pentest_command(
         )
         return _Confirm.ask("Proceed?", default=False)
 
+    selected_store = None
+    if store_backend.lower() == "sqlite":
+        from .core.dual_graph_store import DualGraphStore
+        try:
+            selected_store = DualGraphStore(db_path=db_path)
+        except ConfigError as exc:
+            console.print(f"[red]Error:[/red] {rich_escape(str(exc))}")
+            sys.exit(1)
+    elif import_har:
+        console.print("[red]Error:[/red] --import-har requires --store sqlite.")
+        sys.exit(1)
+    if rate_limit_rps is not None and rate_limit_rps <= 0:
+        console.print("[red]Error:[/red] --rate-limit-rps must be greater than 0.")
+        sys.exit(1)
+
     orchestrator = EngagementOrchestrator(
         llm=llm,
         authorized=i_have_authorization,
         confirm_callback=_confirm,
+        store=selected_store,
         planner_mode=planner_mode.lower(),
         judge=judge,
+        engine_mode=engine_mode.lower(),
+        max_workers=max_workers,
+        record_http=not no_record_http,
+        rate_limit_rps=rate_limit_rps,
     )
     budget = EngagementBudget(
         max_steps=max_steps, max_duration_seconds=max_duration_seconds, max_attack_calls=max_attack_calls
@@ -5423,6 +5490,28 @@ def pentest_command(
     except ConfigError as exc:
         console.print(f"[red]{rich_escape(str(exc))}[/red]")
         sys.exit(1)
+
+    if import_har and selected_store is not None:
+        from .core.lateral_movement_planner import ScopeGuard
+        from .utils.har_importer import import_har_file
+        from .utils.secret_redaction import resolve_target_auth_token
+        try:
+            har_token = resolve_target_auth_token(state.target_auth_env) if state.target_auth_env else None
+            har_summary = import_har_file(
+                import_har,
+                engagement_id=state.engagement_id,
+                guard=ScopeGuard.from_state(state),
+                store=selected_store,
+                extra_secrets=(har_token,) if har_token else (),
+            )
+            console.print(
+                f"[green]HAR import:[/green] imported={har_summary.imported} "
+                f"skipped_out_of_scope={har_summary.skipped_out_of_scope} "
+                f"skipped_invalid={har_summary.skipped_invalid}"
+            )
+        except ConfigError as exc:
+            console.print(f"[red]Error:[/red] {rich_escape(str(exc))}")
+            sys.exit(1)
 
     report = orchestrator.build_report(state)
     _display_pentest_report(report, engagement_id=state.engagement_id)

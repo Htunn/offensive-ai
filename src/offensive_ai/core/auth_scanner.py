@@ -23,6 +23,8 @@ from typing import Any
 
 import httpx
 
+from .egress_governor import create_governed_async_client
+
 from ..models.auth_result import (
     AuthProtocol,
     AuthProviderInfo,
@@ -95,15 +97,13 @@ class AuthScanner:
         start = time.monotonic()
         result = AuthScanResult(target=self.target)
 
-        async with httpx.AsyncClient(
+        async with create_governed_async_client(
             headers={
                 "Accept": "application/json, application/xml, text/xml, */*",
                 "User-Agent": USER_AGENT,
                 **self.headers,
             },
             timeout=self.timeout,
-            trust_env=False,
-            follow_redirects=True,
             verify=self.verify_tls,  # noqa: S501 — intentional for security scanning
         ) as client:
             try:
