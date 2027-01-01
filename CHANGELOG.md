@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2027-01-01
+
+### Added
+
+- **Planner / Worker Execution Engine & Intent Queue** — opt-in bounded concurrent engine (`--engine worker --workers N`) alongside the unchanged default `sequential` engine, enforcing strict planner-no-exec isolation, a serialized one-at-a-time approval gate for active intents, hard concurrency/timeout/duration bounds, and crash-safe resume without re-executing completed or escalating active work.
+  - `src/offensive_ai/core/intent_models.py` — typed `Intent` / `IntentStatus` lifecycle (`pending`, `awaiting_approval`, `claimed`, `running`, `done`, `skipped`, `failed`, `cancelled`) with runtime enum validation.
+  - `src/offensive_ai/core/intent_store.py` — `IntentStore` protocol (`enqueue`, `claim_next`, `update`, `recover_orphans`) with a JSON-backed default implementation.
+  - `src/offensive_ai/core/worker_engine.py` — `PlannerWorkerEngine`: disposable `asyncio` workers, single `asyncio.Lock` approval gate, graceful drain on budget exhaustion, and orphan recovery on `--resume`.
+  - `src/offensive_ai/cli.py` — additive `--engine [sequential|worker]` and `--workers INTEGER` options; default behavior and report schema unchanged.
+  - Tests: `tests/test_worker_engine.py`.
+
+- **SQLite Dual-Graph Store (Asset Graph & Exploration Graph)** — optional `--store sqlite` persistence backend alongside the unchanged default JSON store, adding a cross-engagement Asset Graph, per-engagement Exploration Graph with finding lineage, and a SQLite-backed `IntentStore` with atomic worker claiming.
+  - `src/offensive_ai/core/dual_graph_store.py` — `DualGraphStore` with WAL mode, restrictive file permissions, symlink rejection, payload size caps, secret redaction on write, and scope-isolated asset queries.
+  - `src/offensive_ai/core/sqlite_intent_store.py` — `SqliteIntentStore` satisfying the `IntentStore` protocol with atomic `claim_next()` and fail-closed orphan recovery.
+  - `src/offensive_ai/cli.py` — additive `--store [json|sqlite]` and `--db-path PATH` options.
+  - Tests: `tests/test_dual_graph_store.py`.
+
+- **HTTP Evidence Recorder & Egress Governor** — centralized, redacted capture of HTTP request/response evidence during engagements, linked to findings via `evidence_ref`, plus bounded egress/pivot endpoint governance reusing the lateral-movement `ScopeGuard`.
+  - `src/offensive_ai/core/http_evidence_recorder.py` — redacted HTTP evidence capture with size caps and `evidence_ref` linkage into the dual-graph store.
+  - `src/offensive_ai/core/egress_governor.py` — bounded, scope-checked egress/pivot endpoint validation and blocklist enforcement.
+  - `src/offensive_ai/utils/har_importer.py` — bounded HAR file import for offline evidence review.
+  - Tests: `tests/test_egress_governor_and_evidence.py`.
+
+- **Optional Local Web Console (Read-Only Dual-Graph & Evidence Viewer)** — `offensive-ai console` opt-in CLI subcommand for browsing `--store sqlite` engagements, the Asset/Exploration Graphs, finding lineage, and redacted HTTP evidence in a browser, with zero mutating routes.
+  - `src/offensive_ai/console/reader.py` — `ReadOnlyGraphReader`: SQLite `mode=ro` + `PRAGMA query_only=ON`, symlink/directory rejection re-checked on every connection, fail-closed on unsupported schema versions, fully parameterized queries with bounded pagination.
+  - `src/offensive_ai/console/app.py` — `aiohttp.web` app exposing strictly `GET`/`HEAD` routes behind a security middleware: Host allowlist (anti-DNS-rebinding), ephemeral per-session token auth (`HttpOnly; SameSite=Strict; Secure` cookie), per-response nonce CSP, and strict ID validation.
+  - `src/offensive_ai/console/static_ui.py` — self-contained offline HTML/CSS/JS UI using `textContent`/`createElement` only (no `innerHTML` sinks), with opt-in 3-second polling.
+  - `src/offensive_ai/cli.py` — additive `offensive-ai console [--db-path] [--host] [--port] [--open-browser] [--i-understand-non-loopback]`; binds to `127.0.0.1` by default and never auto-launches a browser unless `--open-browser` is explicitly passed (avoids leaking the one-time session token via process argv).
+  - Zero new mandatory dependencies (`aiohttp` was already required).
+  - Tests: `tests/test_console.py`.
+
 ## [4.0.0] - 2027-01-01
 
 ### Added
