@@ -26,6 +26,7 @@ import re
 import sqlite3
 import stat
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -395,12 +396,28 @@ class DualGraphStore:
             if candidate.exists() and not candidate.is_symlink():
                 _chmod_owner_only(candidate, is_dir=False)
 
+    @staticmethod
+    def _enable_wal(conn: sqlite3.Connection, timeout: float = 5.0) -> None:
+        """Switch to WAL mode, retrying while another connection holds the database.
+
+        SQLite can fail this switch immediately without invoking ``busy_timeout``.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
+
     def _init_schema(self) -> None:
         with self._lock:
             conn = self._connect()
             try:
                 # WAL mode is persisted in the DB header; set once on initialization (MNT-002).
-                conn.execute("PRAGMA journal_mode=WAL")
+                self._enable_wal(conn)
                 version_row = conn.execute("PRAGMA user_version").fetchone()
                 version = int(version_row[0]) if version_row else 0
                 if version > SCHEMA_USER_VERSION:

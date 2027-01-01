@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.1] - 2027-01-01
+
+### Fixed
+
+- **Worker engine with `--store sqlite`**: a state save running between a worker's claim and its in-memory sync could reset the intent to `pending`, letting a second worker claim and run it again. `claim_next()` now holds the state lock across both steps. This covers workers within one process.
+- **Concurrent first open of a SQLite database** could fail with `database is locked` while enabling WAL mode. The switch is now retried for up to 5 seconds.
+
 ## [5.0.0] - 2027-01-01
 
 ### Added

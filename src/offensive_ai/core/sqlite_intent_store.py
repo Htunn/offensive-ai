@@ -240,9 +240,13 @@ class SqliteIntentStore:
             self._sync_state_intent(intent)
 
     async def claim_next(self, worker_id: str, *, max_steps: int | None = None) -> Intent | None:
-        claimed = await asyncio.to_thread(self._claim_next_sync, worker_id, max_steps)
-        if claimed is not None:
-            async with self._lock:
+        # Commit and in-memory sync share one lock hold. Otherwise a save() run
+        # under this lock in between writes the stale 'pending' status back.
+        async with self._lock:
+            claimed = await asyncio.to_thread(
+                self._claim_next_sync, worker_id, max_steps
+            )
+            if claimed is not None:
                 self._sync_state_intent(claimed)
         return claimed
 

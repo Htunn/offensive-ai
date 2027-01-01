@@ -7,6 +7,8 @@ import json
 import os
 import sqlite3
 import stat
+import threading
+import uuid
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from offensive_ai.core.dual_graph_store import MAX_JSON_PAYLOAD_BYTES, DualGraph
 from offensive_ai.core.engagement_models import (
     EgressProbeResult,
     EngagementBudget,
+    EngagementScope,
     EngagementState,
     ExploitChain,
     Finding,
@@ -513,3 +516,61 @@ def test_sidecar_symlink_directory_path_and_query_edge_cases(tmp_path):
     assert len(proto_only) == 1
     assert proto_only[0]["kind"] == "protocol"
     assert proto_only[0]["label"] == "mcp"
+
+
+@pytest.mark.asyncio
+async def test_claim_is_not_reverted_by_concurrent_state_save(tmp_path):
+    """A save() under the shared state lock must not let an intent be claimed twice."""
+    state = EngagementState(
+        engagement_id=uuid.uuid4().hex,
+        goal="claim race",
+        scope=EngagementScope(targets=["example.com"]),
+        authorized=True,
+        created_at="2026-01-01T00:00:00+00:00",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+    store = DualGraphStore(tmp_path / "race.db")
+    store.save(state)
+    lock = asyncio.Lock()
+    intent_store = SqliteIntentStore(state, store, lock=lock)
+    await intent_store.enqueue(
+        Intent(
+            intent_id="race-1",
+            engagement_id=state.engagement_id,
+            phase="recon",
+            tool_name="scan_ports",
+            arguments={},
+        )
+    )
+
+    # Hold the lock as a worker saving state does, while another worker claims.
+    async with lock:
+        first = asyncio.create_task(intent_store.claim_next("w1"))
+        for _ in range(50):  # give an unprotected claim time to commit
+            if (await intent_store.list_intents())[0].status == "claimed":
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.to_thread(store.save, state)
+
+    assert (await first) is not None
+    assert await intent_store.claim_next("w2") is None
+
+
+def test_first_open_waits_for_another_writer_before_enabling_wal(tmp_path):
+    """Switching to WAL can fail at once on a locked DB, so init must retry."""
+    db_path = tmp_path / "locked.db"
+    other = sqlite3.connect(str(db_path), isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    release = threading.Timer(0.3, lambda: other.execute("COMMIT"))
+    release.start()
+    try:
+        DualGraphStore(db_path)
+    finally:
+        release.join()
+        other.close()
+
+    conn = sqlite3.connect(str(db_path))
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    finally:
+        conn.close()
