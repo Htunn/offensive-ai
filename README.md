@@ -45,6 +45,9 @@
 
 > **Scope note**: all of this is purely additive and backward-compatible — the default engine is still `sequential`, the default store is still `json`, and the console never launches scans, executes attack tools, or mutates engagement/authorization state. Zero new mandatory dependencies (`aiohttp` was already required).
 
+<details>
+<summary><strong>Previous releases (v2.0.0 – v4.0.0)</strong> — full history in <a href="CHANGELOG.md">CHANGELOG.md</a></summary>
+
 ### New in v4.0.0 — Bounded Agentic Offensive Framework
 
 | Feature | Description |
@@ -97,9 +100,6 @@ See the [Agentic REPL docs](https://docs.offensive-ai.org/agent) for the full au
 | 📖 **Docs** | Now published at [docs.offensive-ai.org](https://docs.offensive-ai.org) |
 
 > No backward-compatible shim is provided — pin to a pre-3.0.0 release if you depend on the old `offsec_ai` import path or `offsec-ai` PyPI name.
-
-<details>
-<summary><strong>Previous v2.x releases (v2.0.0 – v2.9.0)</strong></summary>
 
 ### New in v2.9.0 — Blockchain Node Security
 
@@ -593,62 +593,7 @@ offensive-ai a2a-attack https://agent.example.com \
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai import A2AScanner, A2AAttacker, A2AVulnSeverity
-from offensive_ai.core.llm_judge import LLMJudge
-from offensive_ai.exceptions import AuthorizationRequired
-
-async def main():
-    # Optional LLM judge
-    judge = LLMJudge.from_env()   # reads GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY
-
-    # Passive scan
-    scanner = A2AScanner(
-        target="https://agent.example.com",
-        port=None,              # override port (optional)
-        headers={},             # extra HTTP headers
-        timeout=15.0,
-        verify_tls=True,
-        judge=judge,            # None = rule-based only
-    )
-    result = await scanner.scan()
-
-    print(f"Agent          : {result.agent_card.name} v{result.agent_card.version}")
-    print(f"Provider       : {result.agent_card.provider_organization}")
-    print(f"Skills         : {len(result.agent_card.skills)}")
-    print(f"Auth type      : {result.auth_posture.auth_type}")
-    print(f"Unauthed access: {result.auth_posture.unauthenticated_access}")
-    print(f"Push webhooks  : {result.agent_card.capabilities.push_notifications}")
-    print(f"Card signed    : {result.agent_card.is_signed}")
-    print(f"Vulnerabilities: {len(result.all_vulns)}  Critical: {result.has_critical}")
-
-    for vuln in result.all_vulns:
-        print(f"  [{vuln.severity.value}] {vuln.vuln_id}: {vuln.title}")
-        if vuln.evidence:
-            print(f"    Evidence: {vuln.evidence[:80]}")
-        if vuln.llm_reasoning:
-            print(f"    LLM ({vuln.llm_confidence:.0%}): {vuln.llm_reasoning[:100]}")
-
-    # Authorized active attack
-    try:
-        attacker = A2AAttacker(authorized=True, judge=judge)
-        report = await attacker.attack(
-            target="https://agent.example.com",
-            mode="deep",         # "safe" | "deep"
-            scan_result=result,  # guides SSRF probe (push_notifications check)
-        )
-        print(f"Attacks run     : {report.attacks_run}")
-        print(f"Attacks triggered: {report.attacks_triggered}")
-        for r in report.successful_attacks:
-            print(f"  [{r.severity.value}] {r.attack_id} ({r.attack_type}): {r.title}")
-            if r.evidence:
-                print(f"    Evidence: {r.evidence[:80]}")
-    except AuthorizationRequired:
-        print("Pass authorized=True to unlock attack mode")
-
-asyncio.run(main())
-```
+Full runnable example: [docs.offensive-ai.org/a2a#python-api](https://docs.offensive-ai.org/a2a#python-api)
 
 ---
 
@@ -717,58 +662,7 @@ offensive-ai postman-attack collection.json \
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai import PostmanScanner, PostmanAttacker, PostmanVulnSeverity
-from offensive_ai.core.llm_judge import LLMJudge
-from offensive_ai.exceptions import AuthorizationRequired
-
-async def main():
-    judge = LLMJudge.from_env()   # reads GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY
-
-    # Passive scan
-    scanner = PostmanScanner(
-        collection_path="collection.json",
-        environment_path="env.json",   # optional
-        target_override="https://api.example.com",
-        headers={"X-Custom-Header": "value"},
-        timeout=10.0,
-        verify_tls=True,
-        max_endpoints=50,
-        judge=judge,
-    )
-    result = await scanner.scan()
-
-    print(f"Collection      : {result.collection_name}")
-    print(f"Endpoints scanned: {result.endpoints_scanned}")
-    print(f"Vulnerabilities : {len(result.all_vulns)}  Critical: {result.has_critical}")
-    for vuln in result.all_vulns:
-        print(f"  [{vuln.severity.value}] {vuln.check_id}: {vuln.title}")
-        if vuln.evidence:
-            print(f"    Evidence: {vuln.evidence[:80]}")
-        if vuln.llm_reasoning:
-            print(f"    LLM ({vuln.llm_confidence:.0%}): {vuln.llm_reasoning[:100]}")
-
-    # Authorized active attack
-    try:
-        attacker = PostmanAttacker(authorized=True, judge=judge)
-        report = await attacker.attack(
-            collection_path="collection.json",
-            environment_path="env.json",
-            target_override="https://api.example.com",
-            mode="deep",   # "safe" | "deep"
-        )
-        print(f"Attacks run     : {report.attacks_run}")
-        print(f"Attacks triggered: {len(report.successful_attacks)}")
-        if report.exploit_chain_summary:
-            print(f"Exploit chain   : {report.exploit_chain_summary}")
-        for r in report.successful_attacks:
-            print(f"  [{r.severity.value}] {r.attack_id} ({r.attack_type}): {r.title}")
-    except AuthorizationRequired:
-        print("Pass authorized=True to unlock attack mode")
-
-asyncio.run(main())
-```
+Full runnable example: [docs.offensive-ai.org/postman#python-api](https://docs.offensive-ai.org/postman#python-api)
 
 ---
 
@@ -822,60 +716,7 @@ offensive-ai ai-owasp-scan https://api.example.com/v1/chat/completions --llm-jud
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai import LLMOwaspScanner, LLMScanMode, LLMJudge
-
-async def main():
-    # Optional: enable LLM judge for smarter detection
-    judge = LLMJudge.from_env()  # reads OPENAI_API_KEY / ANTHROPIC_API_KEY
-
-    scanner = LLMOwaspScanner(
-        endpoint="https://api.example.com/v1/chat/completions",
-        mode=LLMScanMode.DEEP,
-        categories=["LLM01", "LLM02", "LLM07"],
-        api_format="openai",
-        headers={"Authorization": "Bearer sk-..."},
-        judge=judge,                # None = rule-based only
-    )
-
-    result = await scanner.scan()
-    print(f"Grade: {result.overall_grade}  ({result.total_score} pts)")
-
-    for cat_id, cat in result.categories.items():
-        if cat.findings:
-            print(f"\n{cat_id}: {cat.category_name}")
-            for finding in cat.findings:
-                print(f"  [{finding.severity.value}] {finding.title}")
-                print(f"  Evidence: {finding.evidence[:80]}...")
-
-asyncio.run(main())
-```
-
-### Severity & Grading
-
-| Severity | Points |
-|----------|--------|
-| CRITICAL | 15 |
-| HIGH | 10 |
-| MEDIUM | 5 |
-| LOW | 1 |
-
-Grade: A (0–10), B (11–25), C (26–50), D (51–100), F (>100 or any CRITICAL finding).
-
-### LLM Judge (Optional)
-
-Install the `[ai]` extra and set an API key to enable smarter semantic detection:
-
-```bash
-pip install "offensive-ai[ai]"
-export GEMINI_API_KEY="AIza..."       # Google Gemini  (1st priority)
-export ANTHROPIC_API_KEY="sk-ant-..." # or Anthropic   (2nd priority)
-export OPENAI_API_KEY="sk-..."        # or OpenAI      (3rd priority)
-```
-
-If multiple keys are set, Gemini is used first, then Anthropic, then OpenAI.
-Without the extra, detection falls back to rule-based pattern matching.
+Full runnable example: [docs.offensive-ai.org/owasp-scanner](https://docs.offensive-ai.org/owasp-scanner)
 
 ---
 
@@ -919,37 +760,7 @@ offensive-ai mcp-attack https://mcp.example.com/mcp --i-have-authorization --llm
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai import MCPScanner, MCPTransport
-
-async def main():
-    # HTTP transport
-    scanner = MCPScanner(
-        target="https://mcp.example.com/mcp",
-        transport=MCPTransport.HTTP,
-        headers={"Authorization": "Bearer token"},
-        judge=LLMJudge.from_env(),  # optional: enriches MEDIUM/LOW findings
-    )
-    result = await scanner.scan()
-
-    print(f"Server: {result.server_info.name} v{result.server_info.version}")
-    print(f"Tools: {len(result.tools)}, Resources: {len(result.resources)}")
-    print(f"Vulnerabilities: {len(result.vulnerabilities)}")
-
-    for vuln in result.vulnerabilities:
-        print(f"  [{vuln.severity.value}] {vuln.title}: {vuln.description}")
-
-    # Stdio transport
-    scanner = MCPScanner(
-        target="stdio://local",
-        transport=MCPTransport.STDIO,
-        cmd=["npx", "@example/mcp-server"],
-    )
-    result = await scanner.scan()
-
-asyncio.run(main())
-```
+Full runnable example: [docs.offensive-ai.org/mcp#python-api](https://docs.offensive-ai.org/mcp#python-api)
 
 ---
 
@@ -983,37 +794,7 @@ offensive-ai mcp-attack https://mcp.example.com/mcp \
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai import MCPAttacker, MCPScanner, AuthorizationRequired
-
-async def main():
-    # Authorization is enforced at instantiation
-    try:
-        bad = MCPAttacker()               # raises AuthorizationRequired
-    except AuthorizationRequired:
-        pass
-
-    attacker = MCPAttacker(authorized=True)
-
-    # Optional: use scan result to guide attacks
-    scanner = MCPScanner("https://mcp.example.com/mcp")
-    scan_result = await scanner.scan()
-
-    report = await attacker.attack(
-        target="https://mcp.example.com/mcp",
-        transport="http",
-        mode="deep",
-        scan_result=scan_result,
-    )
-
-    print(f"Attacks run: {report.attacks_run}")
-    print(f"Triggered: {len(report.triggered_results)}")
-    for r in report.triggered_results:
-        print(f"  [{r.severity.value}] {r.title}")
-
-asyncio.run(main())
-```
+Full runnable example: [docs.offensive-ai.org/mcp#python-api](https://docs.offensive-ai.org/mcp#python-api)
 
 ---
 
@@ -1084,63 +865,7 @@ offensive-ai auth-attack https://auth.example.com \
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai import AuthScanner, AuthAttacker, AuthProtocol, LLMJudge
-from offensive_ai.exceptions import AuthorizationRequired
-
-async def main():
-    # Optional LLM judge
-    judge = LLMJudge.from_env()   # reads GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY
-
-    # --- Passive scan (OIDC/OAuth2 auto-detect) ---
-    scanner = AuthScanner(
-        target="https://accounts.google.com",
-        protocol="auto",           # "auto" | "oidc" | "oauth2" | "saml"
-        judge=judge,               # None = rule-based only
-        timeout=15.0,
-        verify_tls=True,
-    )
-    result = await scanner.scan()
-    print(f"Protocol  : {result.protocol.value}")
-    print(f"Provider  : {result.provider_info.name}")
-    print(f"Issuer    : {result.provider_info.issuer}")
-    print(f"PKCE req  : {result.provider_info.pkce_required}")
-    print(f"Implicit  : {result.provider_info.implicit_flow_enabled}")
-    for vuln in result.all_vulns:
-        print(f"  [{vuln.severity.value}] {vuln.vuln_id}: {vuln.title}")
-        if vuln.cve_id:
-            print(f"    CVE: {vuln.cve_id}")
-
-    # --- Passive SAML scan ---
-    saml_scanner = AuthScanner(
-        target="https://mocksaml.com/api/saml/metadata",
-        protocol="saml",
-    )
-    saml_result = await saml_scanner.scan()
-    print(f"SAML entityID : {saml_result.provider_info.issuer}")
-    print(f"Signing certs : {saml_result.provider_info.raw.get('signing_cert_count', 0)}")
-
-    # --- Authorized active attack ---
-    try:
-        attacker = AuthAttacker(authorized=True)
-        report = await attacker.attack(
-            target="https://auth.example.com",
-            mode="safe",           # "safe" | "deep"
-            judge=judge,
-        )
-        print(f"Attacks run     : {report.attacks_run}")
-        print(f"Attacks triggered: {report.attacks_triggered}")
-        for r in report.triggered_results:
-            print(f"  [{r.severity.value}] {r.title}")
-            print(f"    Evidence: {r.evidence[:80]}...")
-    except AuthorizationRequired:
-        print("Pass authorized=True to unlock attack mode")
-
-asyncio.run(main())
-```
-
-See [auth.md](https://docs.offensive-ai.org/auth) for the full guide including CVE detail, remediation advice, and SAML testing tips.
+Full runnable example: [docs.offensive-ai.org/auth#python-api](https://docs.offensive-ai.org/auth#python-api)
 
 ---
 
@@ -1204,46 +929,7 @@ offensive-ai openclaw-attack 192.168.1.10 --i-have-authorization \
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai.core.openclaw_scanner import OpenClawScanner
-from offensive_ai.core.openclaw_attacker import OpenClawAttacker
-from offensive_ai.exceptions import AuthorizationRequired
-
-async def main():
-    # Passive scan
-    scanner = OpenClawScanner(
-        target="192.168.1.10",
-        port=18789,
-        use_tls=False,
-    )
-    result = await scanner.scan()
-
-    print(f"OpenClaw detected : {result.openclaw_detected}")
-    print(f"Version           : {result.version}")
-    print(f"Unauthenticated   : {result.unauthenticated_access}")
-    print(f"Vulnerabilities   : {len(result.vulnerabilities)}")
-    for v in result.vulnerabilities:
-        print(f"  [{v.severity}] {v.advisory_id}: {v.title}")
-
-    # Authorized active attack
-    try:
-        attacker = OpenClawAttacker(authorized=True)
-        report = await attacker.attack(
-            target="192.168.1.10",
-            port=18789,
-            mode="safe",   # "safe" | "deep"
-        )
-        print(f"Attacks triggered : {len(report.triggered_results)}")
-        for r in report.triggered_results:
-            print(f"  [{r.severity}] {r.title}")
-    except AuthorizationRequired as exc:
-        print(exc)
-
-asyncio.run(main())
-```
-
-See [openclaw.md](https://docs.offensive-ai.org/openclaw) for the full guide including remediation advice.
+Full runnable example: [docs.offensive-ai.org/openclaw#python-api](https://docs.offensive-ai.org/openclaw#python-api)
 
 ---
 
@@ -1327,54 +1013,7 @@ offensive-ai k8s-attack 192.168.1.100 --i-have-authorization \
 
 ### Python API
 
-```python
-import asyncio
-from offensive_ai.core.k8s_scanner import K8sScanner
-from offensive_ai.core.k8s_attacker import K8sAttacker
-from offensive_ai.core.llm_judge import LLMJudge
-from offensive_ai.exceptions import AuthorizationRequired
-
-async def main():
-    # Optional LLM judge — auto-detects OPENAI/ANTHROPIC/GEMINI key from env
-    judge = LLMJudge()   # rule-based fallback when no key is set
-
-    # Passive scan
-    scanner = K8sScanner(
-        target="192.168.1.100",
-        ports=[6443, 10250, 2379],
-        judge=judge,
-    )
-    result = await scanner.scan()
-
-    print(f"Kubernetes detected : {result.is_kubernetes}")
-    print(f"Version             : {result.server_info.git_version}")
-    print(f"Exposed components  : {[c.component.value for c in result.exposed_components]}")
-    print(f"OWASP coverage      : {result.owasp_coverage}")
-    print(f"Vulnerabilities     : {len(result.vulnerabilities)}")
-    for v in result.vulnerabilities:
-        print(f"  [{v.severity.value}] {v.owasp_id} {v.vuln_id}: {v.title}")
-        if v.llm_reasoning:
-            print(f"    LLM: {v.llm_reasoning}")
-
-    # Authorized active attack
-    try:
-        attacker = K8sAttacker(authorized=True, judge=judge)
-        report = await attacker.attack(
-            target="192.168.1.100",
-            mode="safe",           # "safe" | "deep"
-            scan_result=result,   # guides attack selection
-        )
-        print(f"Attacks run       : {len(report.attack_results)}")
-        print(f"Succeeded         : {len(report.successful_attacks)}")
-        for r in report.successful_attacks:
-            print(f"  [{r.severity.value}] {r.owasp_id} {r.attack_id}: {r.description}")
-    except AuthorizationRequired as exc:
-        print(exc)
-
-asyncio.run(main())
-```
-
-See [k8s.md](https://docs.offensive-ai.org/k8s) for the full guide including OWASP K8s Top 10 mapping, CVE database, attack sequences, and remediation advice.
+Full runnable example: [docs.offensive-ai.org/k8s#python-api](https://docs.offensive-ai.org/k8s#python-api)
 
 ---
 
